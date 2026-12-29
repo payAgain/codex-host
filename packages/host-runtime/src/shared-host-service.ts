@@ -360,6 +360,7 @@ export async function runSharedHostService(
               sharedHostDesktop(desktopOptions, streams, request),
             target: {
               clientEvents: host.clientEvents,
+              listDelegationProgress: (id) => host.listDelegationProgress(id),
               handleClientRequest: (method, params, requestOptions) =>
                 host.handleClientRequest(method, params, requestOptions),
               clientSnapshot: (id, snapshotOptions) => host.clientSnapshot(id, snapshotOptions),

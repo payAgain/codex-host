@@ -65,6 +65,24 @@ export const watchSetProgressSchema = z.object({
 });
 export type WatchSetProgress = z.infer<typeof watchSetProgressSchema>;
 
+/** Stored direct delegation, independent of watch registration. Times are Unix milliseconds. */
+export const delegationProgressSchema = z.object({
+  threadId: z.string().min(1),
+  harnessId: z.string().min(1),
+  status: z.enum(["creating", "running", "completed", "failed", "interrupted", "unknown"]),
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative(),
+  title: z.string().optional(),
+});
+export type DelegationProgress = z.infer<typeof delegationProgressSchema>;
+
+export const DELEGATION_PROGRESS_LIMIT = 50;
+const progressFields = {
+  threadId: z.string().min(1),
+  watchSets: z.array(watchSetProgressSchema),
+  delegations: z.array(delegationProgressSchema).max(DELEGATION_PROGRESS_LIMIT).optional(),
+};
+
 /** Web RPC: list active and retention-window watch sets owned by the given parent thread. */
 export const watchSetsListRequestSchema = z.object({
   hostId: z.string().min(1),
@@ -74,8 +92,7 @@ export type WatchSetsListRequest = z.infer<typeof watchSetsListRequestSchema>;
 
 export const watchSetsListResponseSchema = z.object({
   hostId: z.string().min(1),
-  threadId: z.string().min(1),
-  watchSets: z.array(watchSetProgressSchema),
+  ...progressFields,
 });
 export type WatchSetsListResponse = z.infer<typeof watchSetsListResponseSchema>;
 
@@ -87,10 +104,7 @@ export const watchSetsHostListParamsSchema = z
   .strict();
 export type WatchSetsHostListParams = z.infer<typeof watchSetsHostListParamsSchema>;
 
-export const watchSetsHostListResultSchema = z.object({
-  threadId: z.string().min(1),
-  watchSets: z.array(watchSetProgressSchema),
-});
+export const watchSetsHostListResultSchema = z.object(progressFields);
 export type WatchSetsHostListResult = z.infer<typeof watchSetsHostListResultSchema>;
 
 /** Web WS change notification; empty object signals reconnect-wide refresh. */

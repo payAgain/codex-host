@@ -1,4 +1,5 @@
 import type {
+  DelegationProgress,
   WatchSetDeliveryState,
   WatchSetProgress,
   WatchSetsChangedEvent,
@@ -40,6 +41,7 @@ export function isEligibleWatchSetThread(threadId: string): boolean {
     Boolean(threadId) &&
     !threadId.startsWith(DRAFT_SESSION_PREFIX) &&
     !threadId.startsWith(REMOTE_SESSION_PREFIX) &&
+    !threadId.startsWith("remote-control:") &&
     !threadId.startsWith(READONLY_SESSION_PREFIX)
   );
 }
@@ -47,6 +49,9 @@ export function isEligibleWatchSetThread(threadId: string): boolean {
 export interface WatchSetsBucketSnapshot {
   readonly status: "idle" | "loading" | "ready" | "error";
   readonly watchSets: readonly WatchSetProgress[];
+  readonly hiddenThrough: ReadonlyMap<string, number>;
+  readonly expanded: boolean;
+  readonly delegations: readonly DelegationProgress[];
   readonly visibleWatchSets: readonly WatchSetProgress[];
   readonly error?: string;
 }
@@ -120,6 +125,9 @@ const DEFAULT_TRANSPORT: WatchSetsTransport = {
 const EMPTY_BUCKET: WatchSetsBucketSnapshot = Object.freeze({
   status: "idle",
   watchSets: Object.freeze([]),
+  hiddenThrough: new Map<string, number>(),
+  expanded: false,
+  delegations: Object.freeze([]),
   visibleWatchSets: Object.freeze([]),
 });
 
@@ -186,7 +194,7 @@ export class WatchSetsStore {
   private readonly buckets = new Map<string, BucketEntry>();
   private readonly dismissedRevisions = new Map<
     string,
-    { revision: number; awaitingDelivery: boolean }
+    { revision: number; awaitingDelivery: boolean; localIds: Map<string, number> }
   >();
   private disposed = false;
 
@@ -217,7 +225,15 @@ export class WatchSetsStore {
     entry.listeners.add(listener);
     return () => {
       entry.listeners.delete(listener);
+      if (!entry.listeners.size) entry.stale = true;
     };
+  }
+
+  toggleExpanded(threadId: string): void {
+    const entry = this.buckets.get(threadId);
+    if (!entry) return;
+    entry.snapshot = { ...entry.snapshot, expanded: !entry.snapshot.expanded };
+    this.emit(entry);
   }
 
   ensureLoaded(threadId: string): void {
@@ -251,11 +267,16 @@ export class WatchSetsStore {
     );
     if (!targets.length) return false;
     for (const target of targets) {
-      this.recordDismissedRevision(dismissKey(threadId, target.watchSetId), target);
+      this.recordDismissedRevision(
+        dismissKey(threadId, target.watchSetId),
+        target,
+        entry.snapshot.delegations,
+      );
     }
     entry.snapshot = {
       ...entry.snapshot,
       visibleWatchSets: this.filterVisible(threadId, entry.snapshot.watchSets),
+      hiddenThrough: this.hiddenThrough(threadId),
     };
     this.emit(entry);
     return true;
@@ -307,17 +328,45 @@ export class WatchSetsStore {
     }
   }
 
-  private recordDismissedRevision(key: string, target: WatchSetProgress): void {
+  private recordDismissedRevision(
+    key: string,
+    target: WatchSetProgress,
+    records: readonly DelegationProgress[],
+  ): void {
     this.dismissedRevisions.delete(key);
     this.dismissedRevisions.set(key, {
       revision: target.revision,
       awaitingDelivery: !isTerminalWatchSet(target),
+      localIds: new Map(
+        target.members
+          .filter((m) => !m.hostId || m.hostId === "local")
+          .map(
+            ({ threadId }) =>
+              [
+                threadId,
+                Math.max(
+                  target.updatedAt,
+                  records.find((r) => r.threadId === threadId)?.updatedAt ?? 0,
+                ),
+              ] as const,
+          ),
+      ),
     });
     while (this.dismissedRevisions.size > MAX_DISMISSED_ENTRIES) {
       const oldest = this.dismissedRevisions.keys().next().value;
       if (oldest === undefined) break;
       this.dismissedRevisions.delete(oldest);
     }
+  }
+
+  // A retained delegation may outlive its dismissed batch on the server.
+  private hiddenThrough(threadId: string): ReadonlyMap<string, number> {
+    const ids = new Map<string, number>();
+    for (const [key, entry] of this.dismissedRevisions) {
+      if (!key.startsWith(threadId + "\0")) continue;
+      for (const [id, through] of entry.localIds) ids.set(id, Math.max(ids.get(id) ?? 0, through));
+    }
+    return ids;
   }
 
   private filterVisible(
@@ -394,7 +443,7 @@ export class WatchSetsStore {
     entry.pendingRefresh = false;
     entry.stale = false;
 
-    if (entry.snapshot.watchSets.length === 0 && entry.snapshot.status !== "loading") {
+    if (entry.snapshot.status === "idle" || entry.snapshot.status === "error") {
       entry.snapshot = {
         ...entry.snapshot,
         status: "loading",
@@ -423,6 +472,9 @@ export class WatchSetsStore {
       const visible = this.filterVisible(threadId, merged);
       entry.snapshot = {
         status: "ready",
+        hiddenThrough: this.hiddenThrough(threadId),
+        expanded: entry.snapshot.expanded,
+        delegations: response.delegations ?? [],
         watchSets: merged,
         visibleWatchSets: visible,
       };
@@ -439,7 +491,7 @@ export class WatchSetsStore {
       entry.stale = true;
       entry.snapshot = {
         ...entry.snapshot,
-        status: entry.snapshot.watchSets.length > 0 ? "ready" : "error",
+        status: entry.snapshot.status === "ready" ? "ready" : "error",
         error: error instanceof Error ? error.message : String(error),
       };
       this.emit(entry);

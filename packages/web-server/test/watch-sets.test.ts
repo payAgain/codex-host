@@ -12,11 +12,13 @@ import { FakeChChannel } from "./support/ch-channel.ts";
 
 class WatchHost extends FakeChChannel {
   receiver = "parent";
+  delegations?: unknown[];
   override async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
     if (method !== WATCH_SETS_HOST_LIST_METHOD) return super.request<T>(method, params);
     this.requests.push({ method, params });
     return {
       threadId: this.receiver,
+      ...(this.delegations ? { delegations: this.delegations } : {}),
       watchSets: [
         {
           watchSetId: "batch",
@@ -132,6 +134,17 @@ it("authorizes only visible canonical local parents before a metadata-only watch
     { method: "thread/read", params: { threadId: "parent", includeTurns: false } },
     { method: WATCH_SETS_HOST_LIST_METHOD, params: { threadId: "parent" } },
   ]);
+  const summary = {
+    threadId: "solo",
+    harnessId: "pi",
+    status: "unknown",
+    createdAt: 1,
+    updatedAt: 2,
+  };
+  host.delegations = [{ ...summary, taskDigest: "private", message: "private" }];
+  const current = await list("parent");
+  assert.ok(current.ok);
+  assert.deepEqual(current.value, { ...result.value, delegations: [summary] });
   host.receiver = "other";
   assert.equal((await list("parent")).ok, false);
   assert.equal(

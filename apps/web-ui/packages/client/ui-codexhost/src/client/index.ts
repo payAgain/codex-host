@@ -2249,32 +2249,36 @@ export function apply(ctx: ClientContext): void {
       SessionOpeningOverlayNotice,
     ),
   );
-  ctx.slots.inject("conversation.input.dock", () =>
-    ctx.slots.register(
-      {
-        name: "conversation.input.dock",
-        id: "codexhost.watch-set-progress",
-        order: 5,
-        locale: WATCH_SETS_LOCALE_NS,
-        inject: (): WatchSetProgressDockInjected => ({
-          store: watchSetsStore,
-          sessionsList: ctx.sessions.list,
-          relatedStore,
-          openRelatedAside: (target) => {
-            if (relatedController !== undefined) relatedController.openAside(target);
-            else void openRelated(target, ctx.layout.beginNavigation());
-          },
-          navigateRelated: (threadId) => {
-            navigateRelated(threadId);
-          },
-          openSession: (sessionId) => {
-            face.openSession(sessionId);
-          },
-        }),
-      },
-      WatchSetProgressDock,
-    ),
-  );
+  ctx.inject(["uiSession", "modelDirectories"], (scope) => {
+    scope.slots.inject("conversation.input.dock", () =>
+      scope.slots.register(
+        {
+          name: "conversation.input.dock",
+          id: "codexhost.watch-set-progress",
+          order: 5,
+          locale: WATCH_SETS_LOCALE_NS,
+          inject: (): WatchSetProgressDockInjected => ({
+            store: watchSetsStore,
+            harnessCatalog: scope.modelDirectories.harnessCatalog,
+            sessionStatus: scope.uiSession.sessionStatus,
+            sessionsList: ctx.sessions.list,
+            relatedStore,
+            openRelatedAside: (target) => {
+              if (relatedController !== undefined) relatedController.openAside(target);
+              else void openRelated(target, ctx.layout.beginNavigation());
+            },
+            navigateRelated: (threadId) => {
+              navigateRelated(threadId);
+            },
+            openSession: (sessionId) => {
+              face.openSession(sessionId);
+            },
+          }),
+        },
+        WatchSetProgressDock,
+      ),
+    );
+  });
   ctx.slots.inject("conversation.input.dock", () =>
     ctx.slots.register(
       {

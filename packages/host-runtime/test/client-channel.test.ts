@@ -1515,6 +1515,16 @@ describe("public authenticated owner channel", () => {
     });
     cleanup.push(() => registry.close());
     const { fixture, server, a, events } = await setup({}, "service", registry);
+    const edge = await fixture.mappingStore.createDelegation({
+      delegationId: hostThreadIdSchema.parse("edge"),
+      parentHostThreadId: hostThreadIdSchema.parse("parent-1"),
+      childHostThreadId: hostThreadIdSchema.parse("unwatched"),
+      sourceHarnessId: harnessIdSchema.parse("codex"),
+      targetHarnessId: harnessIdSchema.parse("pi"),
+      status: "failed",
+      taskDigest: "a".repeat(64),
+      requestId: "private",
+    });
     for (const params of [
       { threadId: "client:owner" },
       { threadId: "peer:owner" },
@@ -1528,10 +1538,27 @@ describe("public authenticated owner channel", () => {
     ).resolves.toMatchObject({
       threadId: "parent-1",
       watchSets: [{ watchSetId: "batch" }],
+      delegations: [
+        {
+          threadId: "unwatched",
+          harnessId: "pi",
+          status: "failed",
+          createdAt: Date.parse(edge.createdAt),
+          updatedAt: Date.parse(edge.updatedAt),
+        },
+      ],
     });
     await expect(a.request(WATCH_SETS_HOST_LIST_METHOD, { threadId: "child-1" })).resolves.toEqual({
       threadId: "child-1",
       watchSets: [],
+      delegations: [],
+    });
+    await fixture.mappingStore.detachDelegation(edge.delegationId);
+    await expect(
+      a.request(WATCH_SETS_HOST_LIST_METHOD, { threadId: "parent-1" }),
+    ).resolves.toMatchObject({
+      watchSets: [{ watchSetId: "batch" }],
+      delegations: [],
     });
     const hub = fixture.host.clientEvents;
     const controller = new AbortController();

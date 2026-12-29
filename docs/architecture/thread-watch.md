@@ -197,6 +197,16 @@ Host 先检查接收者，再预读成员。接收者读取失败、名单无效
 
 `thread watches` 的 `watchSets` 列出当前接收者的活跃集合及尚待处理的投递结果。原生 Codex 使用共享凭据时按调用 Thread 筛选，缺少调用方身份时列表省略集合。具名客户端只能查看自己接收的集合；本机终端的 `local-cli` 凭据还可查看真实本机 Thread 接收的集合。`thread unwatch-all <watchSetId> [--notify <lead>]` 撤销指定集合，返回 `inFlight: true` 表示摘要已进入投递。普通 `thread unwatch` 只处理单路监听。接收者可通过 `POST /v1/thread/watch-set` 按 ID 读取快照。
 
-Web 聊天区可在输入框上方（`conversation.input.dock`）以只读、零模型输入的方式展示当前本机可见父会话的集合进度条，不适用于远端会话、已归档会话、子会话或 Side Chat。Web 网关通过 `codexhost/watchSets/list` 校验可见本机父会话后向内部 Host 通道读取内存快照，并以 `watchSetsChangedV1` 能力协商接收 `watch-sets-changed` 推送（旧客户端与公开事件流改收非重置的 `projects-changed` 游标帧；Handoff 迁移集合时同步通知新旧接收者）；前端零轮询，仅在挂载、推送事件、断线重连和切回前台时刷新，无可见集合或连旧版 Host 首次加载失败时静默隐藏。进度条展示完成进度、状态配色（`failed` / `unreadable` / `notFound` 为错误态，`needsInput` / `timedOut` / `interrupted` / `cancelled` 为警告态）及可展开的成员跳转列表；已结算（`settled`）、已送达（`delivered`）或已撤销（`revoked`）的终态集合在五分钟内存保留期内继续展示对应终态徽标，投递失败（`undeliverable`）或状态未知（`deliveryUnknown`）的集合会持久化保存、不受五分钟定时器约束并同样展示对应终态徽标；终态集合均允许用户按修订号手动关闭，活跃波次不可关闭，出现更高修订号或新波次时自动重新显示。
+## 会话委派进度
 
-成员耗时从 Host 首次观察到其运行时算起，开始时间随集合记录持久化；已知耗时不足一秒时显示 0 秒。如果首次观察时成员已经结束，或旧记录没有开始时间，显示 `—`，不使用集合开始时间或最后观察时间推算。
+Web 聊天区在当前会话的输入框上方（`conversation.input.dock`）汇总直接委派和集合监听。收起时显示去重后的子会话总数，优先列出待处理和异常状态。展开可查看任务并跳转到子会话。页面按会话缓存收展状态，没有可见任务时隐藏面板。查看进度不会创建监听、派发任务或唤醒 Agent。
+
+Web 网关通过 `codexhost/watchSets/list` 校验当前会话是可见的本机父会话，排除远端会话、已归档会话、子会话和 Side Chat。Host 在原有集合快照之外返回可选的 `delegations` 摘要，包含置顶子会话，排除已解除的委派关系。直接委派优先保留进行中的任务，最多显示 50 条。已在监听集合中的同一任务不重复列出。
+
+子会话空闲不代表任务完成，执行完成也不代表主会话已验收。已结算的集合保留当时的成员状态。在同一子会话继续追问时，新活动可单独显示，顶部仍按主机和子会话去重。
+
+Web 网关以 `watchSetsChangedV1` 能力协商接收 `watch-sets-changed` 推送。旧客户端与公开事件流改收非重置的 `projects-changed` 游标帧。Handoff 迁移集合时同步通知新旧接收者。前端在挂载、收到变更、断线重连和切回前台时按需刷新，不定时轮询。旧版 Host 省略委派摘要时仍能显示集合，首次加载失败且无可用数据时静默隐藏。
+
+集合成员的 `failed`、`unreadable`、`notFound` 为错误态，`needsInput`、`timedOut`、`interrupted`、`cancelled` 为警告态。已结算（`settled`）、已送达（`delivered`）或已撤销（`revoked`）的集合在五分钟内存保留期内继续展示终态徽标。投递失败（`undeliverable`）或状态未知（`deliveryUnknown`）的集合持久化保存，不受五分钟定时器约束。终态集合允许按修订号手动关闭，活跃波次不可关闭，出现更高修订号或新波次时自动重新显示。
+
+集合成员耗时从 Host 首次观察到其运行时算起，开始时间随集合记录持久化。已知耗时不足一秒时显示 0 秒。如果首次观察时成员已经结束，或旧记录没有开始时间，显示 `—`。直接委派的创建和更新时间不能代表实际运行时长，因此不显示耗时。

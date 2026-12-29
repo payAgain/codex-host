@@ -40,6 +40,7 @@
   min-width: 0;
 }
 
+.list + .wave,
 .wave + .wave {
   border-top: 1px solid var(--dsw-alias-border-l1);
 }
@@ -100,6 +101,18 @@
   color: var(--dsw-alias-label-primary);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Keep each count next to its label, even when only the first few fit. */
+.boardSummary {
+  display: flex;
+  flex-wrap: wrap;
+  max-height: 20px;
+  column-gap: 4px;
+}
+
+.boardSummary > span {
+  flex: none;
 }
 
 .statusTag {
@@ -241,6 +254,7 @@
   white-space: nowrap;
 }
 
+.executor,
 .roleTag {
   display: block;
   box-sizing: border-box;
@@ -288,6 +302,16 @@
 }
 
 @media (max-width: 480px) {
+  .waves {
+    max-height: clamp(48px, calc(var(--dsh-conversation-viewport-height, 100dvh) * 0.22), 176px);
+  }
+  .executor {
+    max-width: 26%;
+  }
+  .statusTag {
+    max-width: 35%;
+  }
+
   .headerRow {
     padding-block: 0;
   }

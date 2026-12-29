@@ -39,6 +39,30 @@ async function fixture() {
   return { store, tree, id, pins };
 }
 
+it("keeps running direct children ahead of the newest 49 others, including pinned children", async () => {
+  const { store, tree, id, pins } = await fixture();
+  await store.setDelegationStatus(id("delegation-b"), "running");
+  pins.add("b");
+  const harness = harnessIdSchema.parse("pi");
+  for (let i = 0; i < 50; i++) {
+    await store.createDelegation({
+      delegationId: id(`edge-${i}`),
+      childHostThreadId: id(`child-${i}`),
+      parentHostThreadId: id("a"),
+      sourceHarnessId: harness,
+      targetHarnessId: harness,
+      status: "completed",
+      taskDigest: "b".repeat(64),
+    });
+  }
+  const progress = await tree.progress("a");
+  expect(progress).toHaveLength(50);
+  expect(progress[0]).toMatchObject({ threadId: "b", status: "running" });
+  expect(progress.slice(1).every((item) => item.status === "completed")).toBe(true);
+  const times = progress.slice(1).map((item) => item.createdAt);
+  expect(times).toEqual([...times].sort((a, b) => b - a));
+});
+
 it("reads historical multilevel delegation without altering --parent results", async () => {
   const { store, tree, id } = await fixture();
   const delegatedToB = await store.listDelegations(id("b"));

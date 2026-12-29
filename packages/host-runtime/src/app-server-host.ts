@@ -3643,9 +3643,9 @@ export class AppServerHost {
     return this.#client.handleClientRequest(method, input, options);
   }
 
-  /** Absolute, bounded state; capture fields and delivery cursor without yielding.
-   * Notifications are invalidations, not text deltas to replay over this snapshot.
-   */
+  listDelegationProgress = (id: string) => this.#threadTree.progress(id);
+
+  /** Capture state and cursor atomically. Notifications only invalidate this snapshot. */
   clientSnapshot(
     threadId: string,
     options: ClientSnapshotOptions = {},

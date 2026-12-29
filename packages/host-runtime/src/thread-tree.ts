@@ -1,6 +1,9 @@
 import type { JsonObject, JsonRpcRequest } from "@codexhost/protocol-core";
 import {
   clientThreadTreeReadParamsSchema,
+  DELEGATION_PROGRESS_LIMIT,
+  hostThreadIdSchema,
+  type DelegationProgress,
   type ClientThreadTree,
   type ThreadTreeDelegation,
 } from "@codexhost/shared-contracts";
@@ -27,6 +30,26 @@ export class ThreadTree {
     >,
     private readonly pinnedThreadIds: () => Promise<readonly string[]>,
   ) {}
+
+  /** Pinning changes sidebar placement only. The store excludes detached edges. */
+  async progress(parentId: string): Promise<DelegationProgress[]> {
+    const records = await this.repository.listDelegations(hostThreadIdSchema.parse(parentId));
+    return records
+      .map((record) => ({
+        threadId: record.childHostThreadId,
+        harnessId: record.targetHarnessId,
+        status: record.status,
+        createdAt: Date.parse(record.createdAt),
+        updatedAt: Date.parse(record.updatedAt),
+      }))
+      .sort(
+        (a, b) =>
+          Number(b.status === "running") - Number(a.status === "running") ||
+          b.createdAt - a.createdAt ||
+          b.updatedAt - a.updatedAt,
+      )
+      .slice(0, DELEGATION_PROGRESS_LIMIT);
+  }
 
   async readWithDelegations(): Promise<ThreadTreeRead> {
     const delegations = (await this.repository.listDelegations()).filter(

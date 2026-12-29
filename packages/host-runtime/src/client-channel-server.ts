@@ -13,6 +13,7 @@ import {
   type ClientSnapshotOptions,
   type ClientThreadSnapshot,
   type ClientChannelResponse,
+  type DelegationProgress,
   CLIENT_REQUEST_LIMIT_BYTES,
   AGENT_ROLES_CAPABILITY,
   GROUP_ROOMS_CAPABILITY,
@@ -40,6 +41,7 @@ import { isNewTaskAdmissionMethod } from "./update-recovery-manifest.js";
 
 export interface ClientChannelTarget {
   readonly clientEvents: ClientChannelEvents;
+  listDelegationProgress?(threadId: string): Promise<DelegationProgress[]>;
   handleClientRequest(
     method: string,
     params: unknown,
@@ -251,9 +253,11 @@ export async function startClientChannelServer(options: {
               throw new ClientChannelRequestError(-32602, "Invalid watch set receiver");
             }
             const { threadId } = parsed.data;
-            reply(200, {
-              result: { threadId, watchSets: await options.watchSets.listWatchSets(threadId) },
-            });
+            const [watchSets, delegations] = await Promise.all([
+              options.watchSets.listWatchSets(threadId),
+              options.target.listDelegationProgress?.(threadId),
+            ]);
+            reply(200, { result: { threadId, watchSets, delegations } });
           } else if (input.method === PEER_WATCH_NUDGE_METHOD) {
             if (options.peerWatchNudge) {
               reply(200, await options.peerWatchNudge(input.params));
