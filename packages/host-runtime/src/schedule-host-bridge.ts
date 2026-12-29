@@ -1,4 +1,5 @@
 import { stat } from "node:fs/promises";
+import { verifyOrchestratorPermissions } from "./thread-orchestrator.js";
 import path from "node:path";
 import type { JsonObject, JsonRpcRequest, JsonValue } from "@codexhost/protocol-core";
 import { SCHEDULES_CHANGED_EVENT, hostThreadIdSchema } from "@codexhost/shared-contracts";
@@ -35,7 +36,22 @@ export async function startOfficialDelegationThread(
   requestOfficial: (method: string, params: JsonObject) => Promise<JsonObject>,
   baseParams: JsonObject,
   permissionModeId: string | undefined,
+  inherited?: JsonObject,
 ): Promise<JsonObject> {
+  if (inherited) {
+    const reply = await requestOfficial("thread/start", { ...baseParams, ...inherited });
+    if (reply.error) return reply;
+    const result = isJsonRecord(reply.result) ? reply.result : {};
+    try {
+      verifyOrchestratorPermissions(inherited, result);
+    } catch (error) {
+      const id = isJsonRecord(result.thread) && result.thread.id;
+      if (typeof id === "string" && id)
+        await requestOfficial("thread/delete", { threadId: id }).catch(() => undefined);
+      throw error;
+    }
+    return reply;
+  }
   let allowNeverApproval = true;
   if (permissionModeId === CODEX_DANGER_FULL_ACCESS_PROFILE) {
     const requirements = await requestOfficial("configRequirements/read", {}).catch(

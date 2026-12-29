@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { appendOrchestratorInstruction } from "@codexhost/shared-contracts";
 import { threadListTitle } from "../src/ch-thread-title.ts";
 
 it("uses only the request in an attachment preview and preserves explicit names and prose", () => {
@@ -85,6 +86,10 @@ it(
 );
 
 it("strips delegation footers and carrier links from preview titles", () => {
+  const request = "检查当前会话";
+  const sent = appendOrchestratorInstruction(request);
+  assert.equal(threadListTitle({ id: "t1", preview: sent }), request);
+  assert.equal(threadListTitle({ id: "t1", preview: sent.replace(/\s+/gu, " ") }), request);
   const footer =
     "[codexhost delegation] The user mentioned @Codex (Harness `codex`). Use the codexhost-delegation skill to delegate this request to that Harness with `delegate start --harness <id>` through the executable in CODEXHOST_CLI_PATH, instead of doing the task yourself.";
   assert.equal(

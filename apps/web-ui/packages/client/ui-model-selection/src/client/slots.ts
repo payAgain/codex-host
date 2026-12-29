@@ -34,6 +34,7 @@ export interface HarnessHandoffControl {
 export interface ModelSelectInjected {
   /** Whether this session supports Agent-bound model inspection and selection. */
   available: boolean;
+  setOrchestrator?: (enabled: boolean) => Promise<RemoteResult<object | undefined>>;
   /** The session's shared directory store (same instance the /model popup reads). */
   directory: SnapshotStore<ModelDirectoryState>;
   /** Ensure the shared advisory catalog is loaded (errors land on the store). */

@@ -19,6 +19,7 @@ import {
   restoreDelegationMentionCarriersForEdit,
   stripDelegationMentionFooter,
   stripDelegationMentions,
+  stripOrchestratorInstruction,
 } from "@codexhost/shared-contracts/mentions";
 import {
   parseScheduleDeliveryMessage,
@@ -43,7 +44,11 @@ export interface ResolvedUserBubbleEnvelope {
  * text does not match an envelope, strip ordinary annotation/Desktop request headers
  * and check the restored body for structured envelopes as well.
  */
-export function resolveUserBubbleEnvelope(rawTexts: readonly string[]): ResolvedUserBubbleEnvelope {
+export function resolveUserBubbleEnvelope(texts: readonly string[]): ResolvedUserBubbleEnvelope {
+  // Remove the suffix before annotation parsing trims separators or reads trailing metadata.
+  const last = texts.at(-1) ?? "";
+  const request = stripOrchestratorInstruction(last);
+  const rawTexts = request === last ? texts : [...texts.slice(0, -1), request];
   const rawText = rawTexts.join("");
   const rawNotice = parseThreadWatchNoticeSections(rawText);
   const rawBrowserHandback = rawNotice ? undefined : parseBrowserHandbackNotice(rawText);

@@ -699,6 +699,25 @@ export class NativeClientChannel {
     return reply;
   }
 
+  async orchestratorSource(threadId: string) {
+    const reply = await this.request("thread/read", { threadId, includeTurns: false });
+    const thread = resultThread(reply);
+    if (
+      !thread ||
+      thread.id !== threadId ||
+      thread.parentThreadId ||
+      this.#relatedChildren.has(threadId) ||
+      this.#ephemeralThreads.has(threadId) ||
+      (isRecord(thread.source) && ("subAgent" in thread.source || "subagent" in thread.source)) ||
+      isArchivedOfficialThread(thread) ||
+      thread.ephemeral === true ||
+      thread.canAcceptDirectInput === false ||
+      relatedRelationFromNativeThread(thread)
+    )
+      return undefined;
+    return { ...thread, ...resultObject(reply) };
+  }
+
   async request(method: string, params: JsonObject): Promise<NativeClientReply> {
     const refreshing = this.#host.refreshBeforeRequest?.();
     if (refreshing) {

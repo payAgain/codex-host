@@ -70,6 +70,12 @@
   color: var(--dsw-alias-label-caption);
 }
 
+.orchBadge {
+  flex: none;
+  color: var(--dsw-alias-state-business-primary);
+  font: var(--dsw-font-xxxs-11);
+}
+
 /* The Models glyph replaces the text when the composer row cannot fit it. */
 .triggerIcon {
   display: var(--dsh-composer-model-icon-display, none);
@@ -542,8 +548,15 @@
 }
 
 .cell:hover,
+.orchRow:focus-within,
 .cell:focus-visible {
   background: var(--dsw-alias-interactive-bg-hover);
+}
+
+@media (pointer: coarse) {
+  .orchRow {
+    min-height: 44px;
+  }
 }
 
 .cellLabel {

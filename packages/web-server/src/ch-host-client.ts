@@ -180,6 +180,7 @@ const METHODS = new Set([
   CODEX_INSTALLATION_START_METHOD,
   CODEX_INSTALLATION_STATUS_METHOD,
   "codexhost/thread/inspect",
+  "codexhost/thread/orchestrator",
   "codexhost/thread/usage/inspect",
   "codexhost/thread/ownership/list",
   RELATED_THREADS_HOST_READ_METHOD,

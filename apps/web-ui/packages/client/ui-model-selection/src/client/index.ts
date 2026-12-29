@@ -13,6 +13,7 @@
 // Type-only: the carrier types, the forwarded Host-event face and the ctx.remote merge.
 import type { ModelSelection } from "@deepseek-ai/dsh-api-session-controller/types";
 import type {} from "@deepseek-ai/dsh-api-session-controller/client";
+import type {} from "@deepseek-ai/dsh-api-session-controller/remote";
 import type { Context as ClientContext } from "@deepseek-ai/cordis";
 import type { CommandUiContract, SelectOption } from "@deepseek-ai/dsh-client-ui-commands/client";
 // Type-only: pulls the ui-conversation SlotMap merge (the input.model seat).
@@ -44,6 +45,8 @@ export type { AgentRole, AgentRoleState, SaveAgentRoleInput } from "./roles.ts";
 
 declare module "@deepseek-ai/dsh-session-projection/types" {
   interface SessionProjectionMap {
+    /** Only writable local sessions advertise a boolean, including unbound drafts. */
+    orchestratorMode: boolean | null;
     /** Role a blank draft is bound to; its first message creates a Role Thread. */
     draftRoleSlug: string | null;
     /** Frozen Role identity of a Role-created or `@role`-delegated Thread. */
@@ -240,7 +243,15 @@ function createRemoteRoleControl(
 const NS = "model";
 
 /** Required services: the contribution registry, the seat's slot registry, locale, and the service's own faces. */
-export const inject = ["commandUi", "locale", "sessions", "slots", "remote", "remote.session"];
+export const inject = [
+  "commandUi",
+  "locale",
+  "sessions",
+  "slots",
+  "remote",
+  "remote.session",
+  "remote.commands",
+];
 
 /**
  * Client plugin body: mount ModelDirectoryResolver, register the `model` dictionaries,
@@ -375,6 +386,19 @@ export function apply(ctx: ClientContext): void {
                 };
             return {
               available,
+              ...(available &&
+              !isRemote &&
+              !sessionId.startsWith("remote-control:") &&
+              !sessionId.startsWith("readonly:")
+                ? {
+                    setOrchestrator: (enabled: boolean) =>
+                      scope.remote.commands.execute(
+                        sessionId,
+                        enabled ? "/orch on" : "/orch off",
+                        [],
+                      ),
+                  }
+                : {}),
               iconHost,
               handoff,
               ...(openConnections === undefined ? {} : { openConnections }),

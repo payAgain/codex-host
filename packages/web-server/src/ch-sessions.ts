@@ -1,3 +1,4 @@
+import { ChOrchestrator } from "./ch-orchestrator.ts";
 import { registerRealtimeVoice } from "./codex-realtime-voice/realtime-voice.ts";
 import { isRemoteHostCaller, type WorkspaceFileApplication } from "./workspace-file-actions.ts";
 import {
@@ -221,6 +222,7 @@ export class ChSessions {
   private readonly threads: WebThreadStates;
   private readonly updateRecovery: ChUpdateRecoveryCache;
   private readonly nativeGoals: ChNativeGoals;
+  private readonly orchestrator: ChOrchestrator;
   private drafts = new Map<string, Draft>();
   private readonly draftCalibrations = new WeakMap<Draft, DraftCwdCalibrationHandle>();
   private controls = new Set<StreamSink>();
@@ -285,6 +287,17 @@ export class ChSessions {
     viewBudget?: ViewMemoryBudgetOptions,
   ) {
     this.threads = new WebThreadStates(viewBudget);
+    this.orchestrator = new ChOrchestrator(host, {
+      drafts: this.drafts,
+      threads: this.threads,
+      online: () => !this.closed && this.hostOnline,
+      archived: (id) => this.workspaces.isArchived(id),
+      groups: () => this.hydratedHiddenGroupVisibility(),
+      read: async (id) => (await this.readThread(id)).thread,
+      cached: (id) => this.rows.get(id) ?? this.threads.view(id)?.thread,
+      publishDraft: (id, orchestratorMode) =>
+        pushDraftProjections(this.controls, id, { orchestratorMode }),
+    });
     this.updateRecovery = new ChUpdateRecoveryCache(host);
     this.fileReferences = new WebFileReferences(
       (id) => this.fileWorkspaceRoots(id),
@@ -391,6 +404,7 @@ export class ChSessions {
           connection: (online) => {
             this.hostOnline = online;
             if (!online) {
+              this.orchestrator.disconnect();
               this.workspaceRevision++;
               this.catalogDirty = true;
               this.codexPlanModeSupport = undefined;
@@ -415,6 +429,7 @@ export class ChSessions {
             if (full) this.syncedRunningInteractions.clear();
             if (full && this.hostEpoch === epoch) this.threads.forgetKnownTurns();
             if (this.hostEpoch && this.hostEpoch !== epoch) {
+              this.orchestrator.disconnect();
               this.updateRecovery.reset();
               this.headCatalog = undefined;
               this.codexPlanModeSupport = undefined;
@@ -1783,6 +1798,7 @@ export class ChSessions {
       trigger?.configChanged === true ||
       trigger?.reset === true ||
       previousConfig !== JSON.stringify(view.ownerSnapshot?.configuration ?? null);
+    if (!fromRealtime || !wasLoaded || trigger.reset) await this.orchestrator.project(view);
     const goalNeedsRefresh =
       !wasLoaded ||
       !fromRealtime ||
@@ -2114,15 +2130,16 @@ export class ChSessions {
         includeControls && resolvedInspection === undefined
           ? this.catalog.inspectPreferWarmed(provider, draft.cwd)
           : undefined;
-      const [inspection, supportsPlan, name] = await Promise.all([
+      const [inspection, supportsPlan, name, supportsOrchestrator] = await Promise.all([
         includeControls ? (resolvedInspection ?? inspectionLookup?.inspection) : undefined,
         includeControls && provider === "codex" ? this.supportsCodexPlanMode() : false,
         this.catalog.name(provider),
+        includeControls ? this.orchestrator.available() : false,
       ]);
       if (inspectionLookup?.recalibrate) {
         this.scheduleDraftCwdCalibration(draft, provider, inspection, inspectionLookup.recalibrate);
       }
-      controls = { provider, inspection, supportsPlan, name };
+      controls = { provider, inspection, supportsPlan, name, supportsOrchestrator };
       resolvedInspection = undefined;
     } while (controls.provider !== draft.selection.provider);
     const { inspection, supportsPlan, name } = controls;
@@ -2146,6 +2163,7 @@ export class ChSessions {
           defaultProjections(),
           this.images ? (this.files ? WEB_FILE_INPUT : WEB_IMAGE_INPUT) : undefined,
           this.images ? WEB_IMAGE_LIMITS : undefined,
+          controls.supportsOrchestrator,
         ),
       },
     };
@@ -2478,6 +2496,7 @@ export class ChSessions {
       await this.selectCodexPlanMode(thread.id, draft.codexPlanMode);
       delete draft.codexPlanMode;
     }
+    await this.orchestrator.bind(draft, thread);
     draft.canonicalId = thread.id;
     this.files?.bind(draft.id, thread.id);
     this.setRow(thread.id, thread);
@@ -3238,21 +3257,7 @@ export class ChSessions {
       return { accepted: true };
     });
     rpc.register("codexhost/editMessage", async (args, context) => {
-      const request = requestOf<{
-        sessionId: string;
-        atSeq: number;
-        text: string;
-        composerSuggestions?: boolean;
-      }>(args);
-      if (
-        typeof request.sessionId !== "string" ||
-        !request.sessionId ||
-        !Number.isSafeInteger(request.atSeq) ||
-        request.atSeq < 0 ||
-        typeof request.text !== "string" ||
-        !request.text.trim()
-      )
-        throw new RpcError("session/edit-invalid", "Invalid sent message edit.");
+      const request = this.editing.parseRequest(args);
       const id = this.id(request.sessionId);
       if (this.drafts.has(id))
         throw new RpcError("session/not-started", "This message has not been sent.");
@@ -3261,6 +3266,7 @@ export class ChSessions {
         threadId: id,
         seq: request.atSeq,
         text: request.text,
+        prepareInput: (parts) => this.orchestrator.prepare(id, parts),
         composerSuggestions: suggestionSwitch(request.composerSuggestions, context),
         displayed: this.threads.view(id),
         read: () => this.view(id),
@@ -4091,14 +4097,12 @@ export class ChSessions {
           "Shared CH input currently accepts text only.",
         );
       const draft = this.drafts.get(request.sessionId);
+      const prompt = request.content
+        .filter((part) => part.type === "text")
+        .map((part) => part.text ?? "")
+        .join("\n");
       if (
-        nativeCodexGoalInvocation.test(
-          request.content
-            .filter((part) => part.type === "text")
-            .map((part) => part.text ?? "")
-            .join("\n")
-            .trim(),
-        ) &&
+        nativeCodexGoalInvocation.test(prompt.trim()) &&
         (await this.goalScope(request.sessionId)) !== "other"
       )
         throw new RpcError(
@@ -4155,18 +4159,11 @@ export class ChSessions {
       const { input: preparedInput, presentation } = prepared;
       // Use native text inputs so Desktop can also render queue entries when
       // connected to an older Host that forwards their shape unchanged.
-      const input = preparedInput.map((part) =>
+      const nativeInput = preparedInput.map((part) =>
         part.type === "text" ? { text_elements: [], ...part } : part,
       );
-      const threadId = draft
-        ? await this.commit(
-            draft,
-            request.content
-              .filter((part) => part.type === "text")
-              .map((part) => part.text ?? "")
-              .join("\n"),
-          )
-        : this.id(request.sessionId);
+      const firstDraft = draft && !draft.canonicalId ? draft : undefined;
+      const threadId = draft ? await this.commit(draft, prompt) : this.id(request.sessionId);
       const postCommitHarnessId = this.threads.harnessId(threadId);
       const owner =
         existingOwner ??
@@ -4179,6 +4176,11 @@ export class ChSessions {
           : await this.owner(threadId));
       if (this.planChanges.has(threadId))
         throw new RpcError("session/busy", "Wait for Codex to confirm plan mode before sending.");
+      const peerPrompt =
+        (args as Record<PropertyKey, unknown>)[PEER_PROMPT_INCLUDE_TURN_ID] === true;
+      const input = peerPrompt
+        ? nativeInput
+        : await this.orchestrator.prepare(threadId, nativeInput, firstDraft);
       let startedTurnId: string | undefined;
       if (steerTurnId) {
         await this.host.request("turn/steer", {
@@ -4216,10 +4218,6 @@ export class ChSessions {
         const row = this.rows.get(threadId);
         if (row) {
           this.titleRequests.add(threadId);
-          const prompt = request.content
-            .filter((part) => part.type === "text")
-            .map((part) => part.text ?? "")
-            .join("\n");
           void tryGenerateThreadTitle(
             this.host,
             row,
@@ -4242,9 +4240,7 @@ export class ChSessions {
       } else if (this.threads.view(threadId)) {
         void this.view(threadId).catch(() => undefined);
       }
-      const includeTurnId =
-        (args as Record<PropertyKey, unknown>)[PEER_PROMPT_INCLUDE_TURN_ID] === true;
-      return includeTurnId && startedTurnId !== undefined
+      return peerPrompt && startedTurnId !== undefined
         ? { accepted: true, turnId: startedTurnId }
         : { accepted: true };
     });
@@ -4971,6 +4967,7 @@ export class ChSessions {
       const id = String(args.agentId ?? "");
       const line = String(args.line ?? "").trim();
       const draft = this.drafts.get(id);
+      if (/^\/orch(?:\s|$)/u.test(line)) return this.orchestrator.execute(args);
       const plan = /^\/plan(?:\s+([\s\S]*))?$/u.exec(line.trim());
       if (plan) {
         const threadId = this.id(id);

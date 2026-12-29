@@ -1,5 +1,5 @@
 /** One composer seat with separate Fast, model/effort and native Harness controls. */
-import type { PropsLocale } from "@deepseek-ai/dsh-client-ui-slots";
+import type { PropsLocale, PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots";
 import type { ModelSelectInjected } from "./slots.ts";
 import { FastToggle } from "./FastToggle.tsx";
 import { HarnessSelect } from "./HarnessSelect.tsx";
@@ -8,13 +8,15 @@ import css from "./HarnessSelect.module.css";
 
 /** Share the existing per-session directory instead of introducing a second selected Harness state. */
 export function ModelControls(
-  props: ModelSelectInjected & { locked: boolean } & PropsLocale<"model">,
+  props: ModelSelectInjected & PropsRuntime<"conversation.input.model"> & PropsLocale<"model">,
 ) {
-  const { iconHost, handoff, openConnections, ...modelProps } = props;
+  const { iconHost, handoff, openConnections, sessionId, useProjection, ...modelProps } = props;
+  const mode = useProjection("orchestratorMode");
+  const remoteHost = useProjection("remoteHost");
   return (
     <div className={css.controls}>
       <FastToggle {...modelProps} />
-      <ModelSelect {...modelProps} />
+      <ModelSelect key={sessionId} {...modelProps} orchestratorMode={remoteHost ? null : mode} />
       <HarnessSelect
         {...modelProps}
         {...(iconHost === undefined ? {} : { iconHost })}

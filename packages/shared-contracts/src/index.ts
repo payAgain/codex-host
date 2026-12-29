@@ -683,6 +683,7 @@ export {
   restoreHarnessCommandMentions,
   formatDelegationMentionLink,
   stripDelegationMentions,
+  appendOrchestratorInstruction,
   parseDelegationMentionFooter,
   stripDelegationMentionFooter,
   restoreDelegationMentionCarriers,

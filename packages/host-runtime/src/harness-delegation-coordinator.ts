@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
+import type { ThreadOrchestrator } from "./thread-orchestrator.js";
 
 import type {
   HarnessAdapter,
@@ -296,6 +297,7 @@ export class HarnessDelegationCoordinator {
   readonly #environment: NodeJS.ProcessEnv;
   readonly #externalRuntime: ExternalThreadRuntime;
   readonly #repository: ExternalThreadRepository;
+  readonly #orchestrator: ThreadOrchestrator | undefined;
   readonly #registerExternalThread: (input: {
     record: StoredThreadRecordV1;
     session: HarnessSession;
@@ -366,6 +368,7 @@ export class HarnessDelegationCoordinator {
   }
 
   constructor(input: {
+    orchestrator?: ThreadOrchestrator;
     adapters: Map<ExternalHarnessId, HarnessAdapter>;
     environment: NodeJS.ProcessEnv;
     externalRuntime: ExternalThreadRuntime;
@@ -428,6 +431,7 @@ export class HarnessDelegationCoordinator {
     this.#environment = input.environment;
     this.#externalRuntime = input.externalRuntime;
     this.#repository = input.repository;
+    this.#orchestrator = input.orchestrator;
     this.#registerExternalThread = input.registerExternalThread;
     this.#startExternalTurn = input.startExternalTurn;
     this.#steerExternalTurn = input.steerExternalTurn;
@@ -679,10 +683,12 @@ export class HarnessDelegationCoordinator {
     const savedThinking =
       deferredThinkingValidation === "savedDefault" ? selection.thinkingOptionId : undefined;
     if (savedThinking) delete selection.thinkingOptionId;
+    const inherited = (await this.#orchestrator?.permissions(startInput))?.external;
     const requestedPermissionModeId =
-      input.permissionModeId !== undefined
+      inherited ??
+      (input.permissionModeId !== undefined
         ? harnessPermissionModeIdSchema.parse(input.permissionModeId)
-        : undefined;
+        : undefined);
     const transportModelId =
       model || selection.thinkingOptionId || requestedPermissionModeId
         ? encodeExternalTransportSelection(targetHarnessId, {
@@ -766,6 +772,11 @@ export class HarnessDelegationCoordinator {
               );
             }
             session = opened.value;
+            if (inherited && session.initialState.effectivePermissionModeId !== inherited)
+              throw new DelegationControlError(
+                "FORBIDDEN",
+                "Harness did not confirm the inherited Orchestrator permission mode",
+              );
             if (session.initialState.nativeRef) {
               record = await this.#repository.commitNative(
                 record.hostThreadId,
@@ -778,7 +789,10 @@ export class HarnessDelegationCoordinator {
                 selection.thinkingOptionId = applied;
                 record = await this.#repository.setTransportModelId(
                   childThreadId,
-                  encodeExternalTransportSelection(targetHarnessId, selection),
+                  encodeExternalTransportSelection(targetHarnessId, {
+                    ...selection,
+                    ...(inherited ? { permissionModeId: inherited } : {}),
+                  }),
                 );
               }
             }

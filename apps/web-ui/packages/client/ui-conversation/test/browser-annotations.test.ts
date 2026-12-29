@@ -6,6 +6,7 @@ import {
   formatBrowserAnnotationsPrompt,
   type BrowserElementAnnotation,
 } from "@codexhost/shared-contracts/browser-annotation";
+import { appendOrchestratorInstruction } from "@codexhost/shared-contracts/mentions";
 import { describe, expect, it } from "vitest";
 import {
   addBrowserAnnotationItem,
@@ -294,10 +295,11 @@ describe("SessionInputShell browser annotations integration", () => {
       ]);
 
       restoreQueuedTextAndAnnotations(shell, msg1);
-      restoreQueuedTextAndAnnotations(shell, msg2);
+      restoreQueuedTextAndAnnotations(shell, appendOrchestratorInstruction(msg2));
 
       const chips = shell.state.getSnapshot().browserAnnotations;
       expect(chips).toHaveLength(2);
+      expect(shell.draftSnapshot.text).toBe("First task\nSecond task");
       const [first, second] = chips;
       expect(first!.id).not.toBe(second!.id);
 

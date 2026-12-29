@@ -259,6 +259,22 @@ export interface ParsedDelegationMentionFooter {
   readonly mentions: readonly DelegationMention[];
 }
 
+const ORCHESTRATOR_INSTRUCTION =
+  "[codexhost delegation] Assess what can run in parallel. Use the codexhost-delegation skill (CLI via CODEXHOST_CLI_PATH) to delegate worthwhile independent subtasks once. Handle simple or dependent work directly. Respect user constraints, specified targets, approvals, current permissions and Plan mode. Never escalate permissions or duplicate assignments. Track delegated work, read back and verify results, then summarize.";
+const ORCHESTRATOR_FOOTER = "\n\n" + ORCHESTRATOR_INSTRUCTION;
+const ORCHESTRATOR_FOOTER_CRLF = "\r\n\r\n" + ORCHESTRATOR_INSTRUCTION;
+
+export function stripOrchestratorInstruction(text: string): string {
+  if (text.endsWith(ORCHESTRATOR_FOOTER)) return text.slice(0, -ORCHESTRATOR_FOOTER.length);
+  if (text.endsWith(ORCHESTRATOR_FOOTER_CRLF))
+    return text.slice(0, -ORCHESTRATOR_FOOTER_CRLF.length);
+  return text;
+}
+
+export function appendOrchestratorInstruction(text: string): string {
+  return stripOrchestratorInstruction(text) === text ? text + ORCHESTRATOR_FOOTER : text;
+}
+
 const DELEGATION_FOOTER_LF_PREFIX = "\n\n[codexhost delegation] The user mentioned ";
 const DELEGATION_FOOTER_CRLF_PREFIX = "\r\n\r\n[codexhost delegation] The user mentioned ";
 const DELEGATION_FOOTER_BODY_ANCHOR =
@@ -566,7 +582,7 @@ export function parseDelegationMentionFooter(text: string): ParsedDelegationMent
  * clean user request text for plain-text surfaces (titles, Markdown export, copy).
  */
 export function stripDelegationMentionFooter(text: string): string {
-  return parseDelegationMentionFooter(text)?.request ?? text;
+  return parseDelegationMentionFooter(text)?.request ?? stripOrchestratorInstruction(text);
 }
 
 interface DelegationMatch {
@@ -640,6 +656,8 @@ function restoreDelegationParts(
 ): DelegationDisplay | null {
   const last = parts.at(-1);
   if (!last?.includes("[codexhost delegation]")) return { parts };
+  const original = stripOrchestratorInstruction(last);
+  if (original !== last) return { parts: [...parts.slice(0, -1), original] };
   const text = parts.join("\n\n");
   const footer = parseDelegationMentionFooter(text);
   if (!footer) return { parts };

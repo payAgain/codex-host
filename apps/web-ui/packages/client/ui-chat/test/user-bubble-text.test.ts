@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { composeAnnotatedMessage } from "@codexhost/shared-contracts/annotations";
+import { appendOrchestratorInstruction } from "@codexhost/shared-contracts/mentions";
 import {
   formatBrowserAnnotationsPrompt,
   type BrowserElementAnnotation,
@@ -42,6 +43,9 @@ it("keeps quoted examples and malformed or partially valid messages intact", () 
 });
 
 it("strips Host delegation footers from copied text and restores carriers for editing", () => {
+  const sent = appendOrchestratorInstruction("检查一下");
+  expect(userBubbleText(sent)).toEqual({ copyText: "检查一下", editText: "检查一下" });
+  expect(resolveUserBubbleEnvelope([appendOrchestratorInstruction("")]).text).toBe("");
   const footer =
     "[codexhost delegation] The user mentioned @Codex (Harness `codex`). Use the codexhost-delegation skill to delegate this request to that Harness with `delegate start --harness <id>` through the executable in CODEXHOST_CLI_PATH, instead of doing the task yourself.";
   expect(userBubbleText(`你叫@Codex 审查一下\n\n${footer}`)).toEqual({
@@ -163,6 +167,7 @@ it("strips trailing browser element blocks alongside response annotations withou
     [element],
   );
   const resolved = resolveUserBubbleEnvelope([combined]);
+  expect(resolveUserBubbleEnvelope([appendOrchestratorInstruction(combined)])).toEqual(resolved);
   expect(resolved.text).toBe("Polish this CTA");
   expect(resolved.browserAnnotations).toHaveLength(1);
   expect(resolved.browserAnnotations[0]).toMatchObject({

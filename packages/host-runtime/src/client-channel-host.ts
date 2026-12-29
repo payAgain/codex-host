@@ -51,6 +51,8 @@ import { NativeThreadTitles, type NativeTitleDiagnostic } from "./native-thread-
 import { ThreadTitleGenerator } from "./cross-harness-thread-title.js";
 
 import type { ConsoleHostReply } from "./app-server-host.js";
+import { ORCHESTRATOR_METHOD, ThreadOrchestrator } from "./thread-orchestrator.js";
+import type { ExternalThreadRepository } from "./external-thread-repository.js";
 import {
   VoiceConfigValidationError,
   getVoiceConfig,
@@ -257,7 +259,8 @@ export interface ClientChannelHostDependencies {
   waitForPlugins(): Promise<void>;
   listRecords(): Promise<readonly StoredThreadSummaryV1[]>;
   listSectionPlacements(): Promise<readonly StoredSectionPlacementV1[]>;
-  listProjectlessThreadIds?(): Promise<readonly string[]>;
+  listGroupRooms?: ExternalThreadRepository["listGroupRooms"];
+  executionHostId?(threadId: string): string | undefined;
   locateExternalThread(threadId: string): Promise<ExternalThreadLocation>;
   loadedThread(threadId: string): ExternalThread | undefined;
   readColdExternalThread?(threadId: string): Promise<ExternalThreadColdRead>;
@@ -297,6 +300,7 @@ export interface ClientChannelHostDependencies {
  * snapshots, interaction answers and invalidation of Threads clients may read.
  */
 export class ClientChannelHost {
+  readonly orchestrator: ThreadOrchestrator;
   readonly clientEvents: ClientChannelEvents;
   readonly #host: ClientChannelHostDependencies;
   readonly #native: NativeClientChannel | undefined;
@@ -313,6 +317,7 @@ export class ClientChannelHost {
   constructor(host: ClientChannelHostDependencies) {
     this.#host = host;
     this.#native = host.native ? new NativeClientChannel(host.native) : undefined;
+    this.orchestrator = new ThreadOrchestrator(host, this.#native);
     this.#titles = host.native
       ? new NativeThreadTitles(host.native, undefined, host.diagnoseNativeTitle)
       : undefined;
@@ -438,6 +443,7 @@ export class ClientChannelHost {
     input: unknown,
     options?: { readonly signal?: AbortSignal },
   ): Promise<ConsoleHostReply> {
+    if (method === ORCHESTRATOR_METHOD) return this.orchestrator.handle(input);
     if (!(CLIENT_CHANNEL_METHODS as readonly string[]).includes(method))
       return { error: { code: -32601, message: "Client method is not available" } };
     const parsed = jsonRpcRequestSchema.safeParse({ id: "client", method, params: input ?? {} });
@@ -562,7 +568,11 @@ export class ClientChannelHost {
             await this.#host.listSectionPlacements(),
             nativeThreadIds,
             projects,
-            (await this.#host.listProjectlessThreadIds?.()) ?? [],
+            (await this.#host.listGroupRooms?.())?.flatMap((room) =>
+              room.members
+                .filter((member) => member.projectless === true)
+                .map((member) => member.threadId),
+            ) ?? [],
             capabilities.data.allowEmptyNativeFallback,
           ),
         ),

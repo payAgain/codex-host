@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   EXPLICIT_DELEGATION_CONFIG_GUIDANCE,
+  appendOrchestratorInstruction,
   delegationMentionPath,
   disambiguateDelegationModelLabels,
   formatDelegationModelRef,
@@ -12,6 +13,7 @@ import {
   harnessCommandMentionPath,
   harnessCommandReferences,
   parseDelegationMentionFooter,
+  projectDelegationMentionParts,
   restoreDelegationMentionCarriers,
   restoreDelegationMentionCarriersForEdit,
   restoreHarnessCommandMentions,
@@ -21,6 +23,28 @@ import {
 } from "../src/index.js";
 
 describe("delegation mention carrier", () => {
+  it("appends one orchestrator instruction and restores only the exact final suffix", () => {
+    const request = "  # 标题\n请检查 @Codex  ";
+    const sent = appendOrchestratorInstruction(request);
+    expect(sent).toContain("codexhost-delegation");
+    expect(appendOrchestratorInstruction(sent)).toBe(sent);
+    expect(parseDelegationMentionFooter(sent)).toBeNull();
+    expect(projectDelegationMentionParts(["first", sent]).parts).toEqual(["first", request]);
+    for (const text of [sent, sent.replace("\n\n", "\r\n\r\n")]) {
+      expect(stripDelegationMentionFooter(text)).toBe(request);
+      expect(restoreDelegationMentionCarriersForEdit(text)).toBe(request);
+    }
+    for (const text of [
+      request,
+      sent.slice(0, -1),
+      sent + "\n引用结束",
+      sent.replace("\n\n", " "),
+    ]) {
+      expect(stripDelegationMentionFooter(text)).toBe(text);
+      expect(restoreDelegationMentionCarriers(text)).toBe(text);
+    }
+  });
+
   it("formats a Desktop-restorable agent mention link", () => {
     expect(formatDelegationMentionLink({ harnessId: "claude-code", label: "Claude Code" })).toBe(
       "[@Claude Code](subagent://codexhost.claude-code)",

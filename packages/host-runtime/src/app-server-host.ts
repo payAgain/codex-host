@@ -1609,16 +1609,10 @@ export class AppServerHost {
       listRecords: () => this.#repository.listSummaries(),
       listSectionPlacements: async () =>
         this.#sectionDefinitions.project(await this.#repository.listSectionPlacements()),
-      listProjectlessThreadIds: async () => {
-        const rooms = await this.#repository.listGroupRooms();
-        const ids: string[] = [];
-        for (const room of rooms) {
-          for (const member of room.members) {
-            if (member.projectless === true) ids.push(member.threadId);
-          }
-        }
-        return ids;
-      },
+      listGroupRooms: () => this.#repository.listGroupRooms(),
+      executionHostId: (id) =>
+        this.#delegationApi.executionHostId?.(id) ??
+        this.#delegationApi.nativeExecutionHostId?.(id),
       locateExternalThread: (threadId) => this.#locateExternalThread(threadId),
       loadedThread: (threadId) => this.#externalRuntime?.get(threadId),
       readColdExternalThread: (threadId) =>
@@ -1974,6 +1968,7 @@ export class AppServerHost {
         })
       : undefined;
     this.#delegationCoordinator = new HarnessDelegationCoordinator({
+      orchestrator: this.#client.orchestrator,
       adapters: this.#externalAdapters,
       environment: this.#options.environment ?? process.env,
       externalRuntime: this.#externalRuntime,
@@ -3507,11 +3502,11 @@ export class AppServerHost {
       void this.#forgetDeletedThread(threadId).catch((error: unknown) => this.#diagnose(error));
   }
 
-  /**
-   * Forgets a deleted Thread: its Delegations, as child and as parent, and what the Thread tree
-   * read about it. Its delegated children then stand at the top of the tree.
-   */
+  /** Deleted Threads leave their delegated children at the top of the tree. */
   async #forgetDeletedThread(threadId: string): Promise<void> {
+    await this.#client.orchestrator
+      .forget(threadId)
+      .catch((error: unknown) => this.#diagnose(error));
     this.#announcedOfficialThreadIds.delete(threadId);
     this.#roleCompactions.delete(threadId);
     this.#groups.forgetThread(threadId);
@@ -7058,6 +7053,7 @@ export class AppServerHost {
         ...(role ? { developerInstructions: roleInstructions(role) } : {}),
       },
       input.permissionModeId,
+      (await this.#client.orchestrator.permissions(input))?.native,
     );
     const startedResult = isRecord(started.result) ? started.result : null;
     const thread = startedResult && isRecord(startedResult.thread) ? startedResult.thread : null;

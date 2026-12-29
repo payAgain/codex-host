@@ -25,6 +25,7 @@ export interface Draft {
   selection: ModelSelection;
   permissionModeId?: string;
   codexPlanMode?: boolean;
+  orchestratorMode?: boolean;
   createdAt: number;
   canonicalId?: string;
   creating?: Promise<string>;

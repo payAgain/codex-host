@@ -1,5 +1,6 @@
 /** Web edit orchestration over the same revert/start operations used by Desktop. */
 import { randomUUID } from "node:crypto";
+import { requestOf } from "./store.ts";
 import type { ChHostClient } from "./ch-host-client.ts";
 import { inspectThreadHistory } from "./ch-thread-fork.ts";
 import type { ChThreadHistory } from "./ch-thread-history.ts";
@@ -42,7 +43,27 @@ export class ChThreadEditing {
   constructor(busy: Set<string> = new Set<string>()) {
     this.busy = busy;
   }
+  parseRequest(args: Record<string, unknown>) {
+    const request = requestOf<{
+      sessionId: string;
+      atSeq: number;
+      text: string;
+      composerSuggestions?: boolean;
+    }>(args);
+    if (
+      typeof request.sessionId !== "string" ||
+      !request.sessionId ||
+      !Number.isSafeInteger(request.atSeq) ||
+      request.atSeq < 0 ||
+      typeof request.text !== "string" ||
+      !request.text.trim()
+    )
+      throw new RpcError("session/edit-invalid", "Invalid sent message edit.");
+    return request;
+  }
+
   async edit(input: {
+    prepareInput?: (parts: unknown[]) => Promise<unknown[]>;
     host: ChHostClient;
     threadId: string;
     seq: number;
@@ -75,6 +96,9 @@ export class ChThreadEditing {
       const target = view.editableMessage();
       if (!target || target.seq !== input.seq)
         throw new Error("Only the latest settled message can be edited. Refresh its history.");
+      const nativeInput = editedNativeInput(target.input, input.text, target.turnId);
+      if (!nativeInput) throw new Error("This message's input structure cannot be edited safely.");
+      const prepared = input.prepareInput ? await input.prepareInput(nativeInput) : nativeInput;
       const queue = await host.request<{ data: unknown[]; nextCursor: string | null }>(
         "thread/queue/list",
         { threadId },
@@ -84,8 +108,6 @@ export class ChThreadEditing {
       // Resolve again after asynchronous checks; a retired or advanced view must fail closed.
       if (view.editableMessage()?.turnId !== target.turnId)
         throw new Error("The edit boundary changed. Reopen the conversation.");
-      const nativeInput = editedNativeInput(target.input, input.text, target.turnId);
-      if (!nativeInput) throw new Error("This message's input structure cannot be edited safely.");
       dispatched = true;
       const response = await host.request<{ thread: { id: string } }>("thread/revert", {
         threadId,
@@ -97,7 +119,7 @@ export class ChThreadEditing {
       // No queue delivery and no retry: Host rejects an active operation from another client.
       await host.request("turn/start", {
         threadId,
-        input: nativeInput,
+        input: prepared,
         clientUserMessageId: randomUUID(),
         ...composerSuggestionsParam(owner.owner, input.composerSuggestions),
       });

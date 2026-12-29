@@ -1,5 +1,5 @@
 import { basename, win32 } from "node:path";
-import { parseDelegationMentionFooter, stripDelegationMentions } from "@codexhost/shared-contracts";
+import { stripDelegationMentionFooter, stripDelegationMentions } from "@codexhost/shared-contracts";
 import { nativePreviewText } from "./native-user-input.ts";
 
 /** Old Host previews folded every run of whitespace to one space. Restore only
@@ -10,7 +10,8 @@ function previewRequest(text: string): string {
     separator > 0 && text === text.replace(/\s+/gu, " ").trim()
       ? `${text.slice(0, separator)}\n\n${text.slice(separator + 1)}`
       : text;
-  return parseDelegationMentionFooter(candidate)?.request ?? text;
+  const request = stripDelegationMentionFooter(candidate);
+  return request === candidate ? text : request;
 }
 
 /**

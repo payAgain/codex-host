@@ -61,6 +61,7 @@ import {
   rankByName,
   shouldAutoFocusTextInput,
   StateDot,
+  Switch,
   Toast,
   useBackDismiss,
 } from "@deepseek-ai/dsh-client-ui-primitives";
@@ -128,8 +129,13 @@ export function ModelSelect({
   refreshModels,
   select,
   setFavorite,
+  orchestratorMode,
+  setOrchestrator,
   t,
-}: ModelSelectInjected & { locked: boolean } & PropsLocale<"model">) {
+}: ModelSelectInjected & {
+  locked: boolean;
+  orchestratorMode: boolean | null | undefined;
+} & PropsLocale<"model">) {
   const state = useSyncExternalStore(
     (fn) => directory.subscribe(fn),
     () => directory.getSnapshot(),
@@ -150,6 +156,9 @@ export function ModelSelect({
     [state.modelFavorites],
   );
   const [favoritePending, setFavoritePending] = useState(false);
+  const [modePending, setModePending] = useState(false);
+  const mode = setOrchestrator && typeof orchestratorMode === "boolean" ? orchestratorMode : null;
+  const hasRoot = state.current !== null || mode !== null;
   const [refreshingModels, setRefreshingModels] = useState(false);
   const [modelSide, setModelSide] = useState<"left" | "right" | "replace">("left");
   const [menuSide, setMenuSide] = useState<"top" | "bottom">("top");
@@ -388,7 +397,7 @@ export function ModelSelect({
       window.removeEventListener("scroll", place, true);
       window.removeEventListener("resize", place);
     };
-  }, [open, pane, state, query]);
+  }, [open, pane, state, query, mode]);
   /* jscpd:ignore-end */
 
   if (menuPos !== null) lastMenuPosRef.current = menuPos;
@@ -406,8 +415,8 @@ export function ModelSelect({
     setQuery("");
     setHighlightedIndex(null);
     setModelKeyboardNav(false);
-    if (state.current === null) paneFocus.current = "model";
-    setPane(state.current === null ? "model" : "root");
+    if (!hasRoot) paneFocus.current = "model";
+    setPane(hasRoot ? "root" : "model");
     setOpen(true);
     reload();
   };
@@ -456,7 +465,7 @@ export function ModelSelect({
   };
 
   const dismissMenu = (): void => {
-    if (pane === "model" && state.current !== null) back();
+    if (pane === "model" && hasRoot) back();
     else close(true);
   };
   useBackDismiss(menuRef, available && open, dismissMenu);
@@ -468,7 +477,9 @@ export function ModelSelect({
       pane === "model" &&
       (modelPanelRef.current?.contains(document.activeElement) === true ||
         document.activeElement === searchRef.current);
-    const items = (inModel ? modelRefs.current : itemRefs.current).filter((item) => item !== null);
+    const items = (inModel ? modelRefs.current : itemRefs.current).filter(
+      (item) => item !== null && !item.disabled,
+    );
     if (items.length === 0) return;
     const active = items.findIndex((item) => item === document.activeElement);
     // Focus outside the rows (the trigger, which keeps it while the menu
@@ -532,7 +543,7 @@ export function ModelSelect({
             modelRefs.current.some((row) => row === event.target))
         ) {
           refreshButtonRef.current.focus();
-        } else if (pane === "model" && state.current !== null) back();
+        } else if (pane === "model" && hasRoot) back();
         else close(true);
         return;
       }
@@ -546,7 +557,9 @@ export function ModelSelect({
       );
       if (focused instanceof HTMLButtonElement && rows.includes(focused)) {
         event.preventDefault();
-        focused.click();
+        // Tab traverses the switch without changing the session mode.
+        if (focused.getAttribute("role") === "switch") moveFocus(1);
+        else focused.click();
         return;
       }
       if (focused !== triggerRef.current) return;
@@ -657,6 +670,28 @@ export function ModelSelect({
       .finally(() => setFavoritePending(false));
   };
 
+  const changeMode = async (enabled: boolean) => {
+    if (!setOrchestrator || mode === null || modePending || locked) return;
+    // Disabling a focused button would blur and dismiss the menu.
+    if (document.activeElement?.getAttribute("role") === "switch") triggerRef.current?.focus();
+    setModePending(true);
+    try {
+      const result = await setOrchestrator(enabled);
+      if (result.ok && result.value !== undefined) return;
+      setToast({
+        seq: ++toastSeq.current,
+        text:
+          !result.ok && result.error.code === "session/writer-held"
+            ? t("error.sessionInUse")
+            : t("error.orchestrator"),
+      });
+    } catch {
+      setToast({ seq: ++toastSeq.current, text: t("error.orchestrator") });
+    } finally {
+      setModePending(false);
+    }
+  };
+
   const waiting = state.current === null && state.status === "loading";
   const modelLabel = waiting
     ? t("trigger.loading")
@@ -678,8 +713,9 @@ export function ModelSelect({
   let modelIndex = 0;
   const itemRef = () => {
     const at = itemIndex++;
-    return (node: HTMLButtonElement | null) => {
-      itemRefs.current[at] = node;
+    return (node: HTMLButtonElement | HTMLLabelElement | null) => {
+      const control = node instanceof HTMLLabelElement ? node.control : node;
+      itemRefs.current[at] = control instanceof HTMLButtonElement ? control : null;
     };
   };
   const modelRef = (at: number) => (node: HTMLButtonElement | null) => {
@@ -702,11 +738,11 @@ export function ModelSelect({
         ref={triggerRef}
         type="button"
         className={css.trigger}
-        aria-label={triggerAria}
+        aria-label={mode ? `${triggerAria} · ${t("menu.orchestrator")}` : triggerAria}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? `${id}-menu` : undefined}
-        title={triggerLabel}
+        title={mode ? `${triggerLabel} · ${t("menu.orchestrator")}` : triggerLabel}
         aria-busy={busy}
         data-selection-focus={selectionFocus ? "" : undefined}
         onBlur={() => {
@@ -724,6 +760,7 @@ export function ModelSelect({
         <IconDataOutlineRegular className={css.triggerIcon} size={16} />
         <span className={css.triggerLabel}>{modelLabel}</span>
         {effortLabel !== undefined && <span className={css.triggerEffort}>{effortLabel}</span>}
+        {mode && <span className={css.orchBadge}>{t("trigger.orchestrator")}</span>}
         {busy ? (
           <StateDot state="ongoing" />
         ) : (
@@ -1088,6 +1125,22 @@ export function ModelSelect({
                 )}
               </SlidingListHighlight>
               <div className={css.modelCellWrap}>
+                {mode !== null && (
+                  <label
+                    ref={itemRef()}
+                    className={clsx(css.cell, css.orchRow)}
+                    aria-busy={modePending}
+                  >
+                    <span className={css.cellValue}>{t("menu.orchestrator")}</span>
+                    {modePending && <StateDot state="ongoing" />}
+                    <Switch
+                      label={t("menu.orchestrator")}
+                      checked={mode}
+                      disabled={modePending || locked}
+                      onChange={changeMode}
+                    />
+                  </label>
+                )}
                 <button
                   ref={itemRef()}
                   type="button"

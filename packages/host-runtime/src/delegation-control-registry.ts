@@ -63,6 +63,7 @@ import { withinCwdPrefix } from "./delegation-thread-list-details.js";
 import { DelegationWatchService, type ClientEventSink } from "./delegation-watch.js";
 import type { DelegationWatchStore } from "./delegation-watch-store.js";
 import { clientOrigin, isPeerOrigin, isSyntheticOrigin } from "./external-client-origin.js";
+import { checkOrchestratorParent } from "./thread-orchestrator.js";
 import { interruptAndSend } from "./delegation-interrupt-send.js";
 import { threadRoleFields } from "./role-threads.js";
 import {
@@ -775,16 +776,17 @@ export class DelegationControlRegistry implements DelegationControlApi, Delegati
     const own = normalizeRefs(requested);
     if (isRemoteHostId(hostId)) {
       const { parentThreadId, ...remoteStart } = start;
-      const result = await this.#callRemotePeer<DelegationStartResult>(
-        hostId,
-        "start",
-        {
-          ...remoteStart,
-          ...(own.length > 0 ? { refs: own } : {}),
-        },
+      const caller = await this.#verifyRemoteCaller(
         authContext,
         callerThreadId ?? parentThreadId,
+        hostId,
       );
+      if (isRemotePeerHostId(hostId))
+        await checkOrchestratorParent(this.#environment, caller, parentThreadId, true);
+      const result = await this.#callRemotePeerVerified<DelegationStartResult>(hostId, "start", {
+        ...remoteStart,
+        ...(own.length > 0 ? { refs: own } : {}),
+      });
       return {
         ...result,
         hostId,
@@ -795,20 +797,21 @@ export class DelegationControlRegistry implements DelegationControlApi, Delegati
 
     // Resolve trusted caller identity so a remotely-initiated caller cannot launder a local child
     // under a plain parentThreadId, without blocking arbitrarily deep pure-local delegation chains.
-    let trustedCaller: string | undefined;
+    let trustedCaller = authContext?.kind === "external-client" ? undefined : callerThreadId;
     if (authContext?.kind === "agent") {
-      if (authContext.boundThreadId) {
-        trustedCaller = authContext.boundThreadId;
-      } else if (callerThreadId) {
-        trustedCaller = callerThreadId;
-      } else {
+      trustedCaller = authContext.boundThreadId ?? callerThreadId;
+      if (!trustedCaller) {
         const { tracked, ids } = await this.#collectActiveNativeThreadIds();
         if (tracked && ids.size === 1) trustedCaller = [...ids][0];
       }
-    } else if (authContext === undefined) {
-      trustedCaller = callerThreadId;
+      const parent = await checkOrchestratorParent(
+        this.#environment,
+        trustedCaller,
+        start.parentThreadId,
+        false,
+      );
+      if (parent) start.parentThreadId = parent;
     }
-
     const callerLineage = trustedCaller
       ? await this.#inspectLineage(trustedCaller)
       : ({ kind: "local" } as const);

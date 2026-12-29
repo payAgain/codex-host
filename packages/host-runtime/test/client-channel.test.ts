@@ -102,6 +102,23 @@ function current(fixture: ReturnType<typeof createFixture>) {
 }
 
 describe("public authenticated owner channel", () => {
+  it("probes Orchestrator without writing and isolates external Thread toggles", async () => {
+    const { fixture, a, b } = await setup();
+    const method = "codexhost/thread/orchestrator";
+    expect(await a.request(method, {})).toEqual({ available: true });
+    for (const invalid of [{ enabled: true }, { enabled: false }, { threadId: " ", enabled: true }])
+      await expect(a.request(method, invalid)).rejects.toThrow(/Invalid Orchestrator/);
+    const threadId = await startPiThread(fixture);
+    expect(await a.request(method, { threadId })).toEqual({ enabled: false });
+    expect(await a.request(method, { threadId, enabled: true })).toEqual({ enabled: true });
+    expect(await b.request(method, { threadId })).toEqual({ enabled: true });
+    const other = await startExternalThread(fixture, "codexhost/pi-native", 2);
+    expect(other).not.toBe(threadId);
+    expect(await b.request(method, { threadId: other })).toEqual({ enabled: false });
+    await b.request(method, { threadId, enabled: false });
+    expect(await a.request(method, { threadId })).toEqual({ enabled: false });
+  });
+
   it.each(["end", "error"])("reports independent follow stream %s", async (outcome) => {
     const { a } = await setup({}, "service");
     let stream!: ReadableStreamDefaultController<Uint8Array>;

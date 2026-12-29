@@ -15,6 +15,7 @@
   "empty.efforts": "This model provides no reasoning effort levels.",
   "empty.models": "No models available.",
   "error.action": "Model operation failed: {message}",
+  "error.orchestrator": "Couldn’t change Orchestrator mode. Try again.",
   "error.sessionInUse": "This session is already in use, possibly by another running DSH instance (such as dsh web or the desktop app). Quit other running DSH instances and try again.",
   "fast.description": "Codex Fast mode prioritizes requests and may increase usage.",
   "fast.off": "Fast is off · Click to enable",
@@ -41,6 +42,7 @@
   "menu.back": "Back to Thinking",
   "menu.effort": "Thinking",
   "menu.model": "Model",
+  "menu.orchestrator": "Orchestrator",
   "option.loadError": "Catalog failed to load: {message}",
   "provider.account": "DeepSeek Account",
   "roles.aria": "Select Role or Harness, current Role {name} ({harness})",
@@ -58,6 +60,7 @@
   "trigger.ariaEffort": "Select model, current {model}, reasoning effort {effort}",
   "trigger.fallback": "Select model",
   "trigger.loading": "Loading models…",
+  "trigger.orchestrator": "Orch",
   "trigger.selectAria": "Select model",
   "warning.groupLoad": "{name} failed to load: {message}"
 }

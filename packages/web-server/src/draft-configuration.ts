@@ -491,6 +491,7 @@ export function buildDraftSummaryValues(
   draft: {
     selection: { provider: string; model: string; reasoningEffort?: string };
     codexPlanMode?: boolean | undefined;
+    orchestratorMode?: boolean | undefined;
     roleSlug?: string | undefined;
     explicitSelection?: boolean | undefined;
     worktree?: unknown;
@@ -504,6 +505,7 @@ export function buildDraftSummaryValues(
   defaults: Record<string, unknown>,
   attachmentInput?: unknown,
   imageLimits?: unknown,
+  supportsOrchestrator = false,
 ): Record<string, unknown> & { harnessIdentity: { id: string; name: string } } {
   return {
     ...(includeControls
@@ -511,6 +513,7 @@ export function buildDraftSummaryValues(
           ...defaults,
           ...(attachmentInput !== undefined ? { attachmentInput, imageLimits } : {}),
           modelSelection: { lastUsed: null, next: draft.selection },
+          orchestratorMode: supportsOrchestrator ? draft.orchestratorMode === true : null,
           codexPlanMode:
             draft.selection.provider === "codex" && supportsPlan
               ? draft.codexPlanMode === true

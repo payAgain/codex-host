@@ -27,6 +27,7 @@ import {
 } from "@codexhost/shared-contracts";
 import { describe, expect, it, vi } from "vitest";
 
+import { ThreadOrchestrator } from "../src/thread-orchestrator.js";
 import { boundDelegationToken } from "../src/bearer-token.js";
 import { runDelegationCli } from "../src/delegation-cli.js";
 import { startDelegationControlServer } from "../src/delegation-control-server.js";
@@ -70,7 +71,12 @@ async function fixture(
     consumeOutputs: async () => undefined,
     diagnose: () => undefined,
   });
+  const orchestrator = new ThreadOrchestrator({
+    environment: () => ({ CODEXHOST_DATA_DIR: directory }),
+    locateExternalThread: (id) => runtime.locate(id),
+  });
   const coordinator = new HarnessDelegationCoordinator({
+    orchestrator,
     adapters,
     environment,
     externalRuntime: runtime,
@@ -121,6 +127,7 @@ async function fixture(
     activeOfficial,
     adapter,
     coordinator,
+    orchestrator,
     directory,
     delivered,
     notifications,
@@ -170,6 +177,59 @@ class FailingTurnAdapter extends FakeHarnessAdapter {
 }
 
 describe("HarnessDelegationCoordinator", () => {
+  it("inherits only the confirmed external Orchestrator mode until disabled", async () => {
+    const modes = harnessPermissionModeCatalogSchema.parse({
+      modes: [
+        { id: "safe", label: "Safe" },
+        { id: "bypass", label: "Bypass", dangerous: true },
+      ],
+      defaultModeId: "safe",
+    });
+    const adapter = new RecordingAdapter(
+      harnessIdSchema.parse("pi"),
+      undefined,
+      true,
+      true,
+      null,
+      modes,
+    );
+    const value = await fixture(adapter);
+    try {
+      const { threadId } = await value.coordinator.start({
+        parentThreadId: "root",
+        harnessId: "pi",
+        cwd: "/synthetic",
+        task: "parent",
+        permissionModeId: "safe",
+      });
+      expect(await value.orchestrator.handle({ threadId, enabled: true })).toEqual({
+        result: { enabled: true },
+      });
+      const base = { parentThreadId: threadId, harnessId: "pi", cwd: "/synthetic" };
+      const child = await value.coordinator.start({ ...base, task: "implicit" });
+      expect(adapter.openInputs.at(-1)).toMatchObject({ permissionModeId: "safe" });
+      expect(adapter.openInputs.at(-1)).not.toHaveProperty("executionPolicy");
+      expect(await value.orchestrator.handle({ threadId: child.threadId })).toEqual({
+        result: { enabled: false },
+      });
+      await value.coordinator.start({ ...base, task: "explicit", permissionModeId: "safe" });
+      await expect(
+        value.coordinator.start({ ...base, task: "blocked", permissionModeId: "bypass" }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(
+        value.coordinator.start({ ...base, task: "moved", cwd: "/other" }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(value.delivered).toEqual(["parent", "implicit", "explicit"]);
+      await value.orchestrator.handle({ threadId, enabled: false });
+      await value.coordinator.start({ ...base, task: "normal" });
+      expect(adapter.openInputs.at(-1)).toMatchObject({
+        executionPolicy: "unattended-full-access",
+      });
+    } finally {
+      await value.close();
+    }
+  });
+
   it("invalidates the tree only after the external delegation record write completes", async () => {
     const value = await fixture();
     const written = Promise.withResolvers<undefined>();
