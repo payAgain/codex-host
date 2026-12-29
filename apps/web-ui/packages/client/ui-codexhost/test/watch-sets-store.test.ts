@@ -6,6 +6,11 @@ import type {
 } from "@codexhost/shared-contracts";
 import { parseWatchSetsChangedEvent } from "../src/client/watch-sets/watch-sets-api.ts";
 import {
+  buildCollaboration,
+  type Translate,
+} from "../src/client/watch-sets/orchestration-model.ts";
+import { connections } from "../src/client/watch-sets/orchestration-layout.ts";
+import {
   bindWatchSetsReconnect,
   isEligibleWatchSetThread,
   isTerminalWatchSet,
@@ -44,6 +49,55 @@ function makeResponse(
 }
 
 describe("WatchSetsStore", () => {
+  it("replays directed local messages without merging a remote watch of the same Thread ID", async () => {
+    const wave = makeWave("group");
+    wave.members.push({ ...wave.members[0]!, hostId: "peer", label: "Remote" });
+    const message = { kind: "message" as const, from: "child-1", to: "parent", text: "Ready" };
+    const store = new WatchSetsStore({
+      list: async () => ({
+        ...makeResponse("parent", [wave]),
+        delegations: [
+          {
+            threadId: "child-1",
+            harnessId: "codex",
+            createdAt: 500,
+            updatedAt: 1000,
+            status: "running",
+          },
+        ],
+        events: [
+          { ...message, at: 1200, seq: 1 },
+          { ...message, at: 1300, seq: 2 },
+          { ...message, at: 1400, seq: 3, from: "removed" },
+        ],
+      }),
+    });
+    const unsub = store.subscribe("parent", () => {});
+    store.ensureLoaded("parent");
+    await vi.waitFor(() => expect(store.getSnapshot("parent").status).toBe("ready"));
+    const data = buildCollaboration(
+      "parent",
+      true,
+      store.getSnapshot("parent"),
+      { rows: [], counts: [], liveStates: new Map() },
+      { byId: {} } as Parameters<typeof buildCollaboration>[4],
+      ((key: string) => key) as Translate,
+    );
+    const replay = connections(data, data.activity, 2);
+    const live = connections(data, data.activity, -1);
+    expect(replay.map((edge) => edge.kind)).toEqual(["delegate", "watch", "message"]);
+    expect(replay[2]).toMatchObject({
+      count: 1,
+      highlight: true,
+      from: replay[0]!.to,
+      to: data.root.key,
+    });
+    expect(replay[1]!.to).not.toBe(replay[0]!.to);
+    expect(live.map((edge) => edge.count)).toEqual([1, 1, 2]);
+    unsub();
+    store.dispose();
+  });
+
   it("merges watch sets monotonically by (revision, updatedAt) and sorts active-first by updatedAt desc", async () => {
     const responses: WatchSetsListResponse[] = [
       makeResponse("parent-1", [

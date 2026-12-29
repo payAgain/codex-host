@@ -76,6 +76,13 @@ it("resumes the latest interrupted Turn with replayable native text or external 
     rpc.dispatch("codexhost/resumeInterruptedTurn", { args: { sessionId, turnId } });
 
   assert.equal((await resume(thread.id, "older-turn")).ok, false);
+  const listed = await rpc.dispatch("session/list", { args: { request: {} } });
+  assert.ok(listed.ok);
+  const rows = listed.value as {
+    items: Array<{ sessionId: string; projections: { values: Record<string, unknown> } }>;
+  };
+  const summary = rows.items.find((item) => item.sessionId === thread.id);
+  assert.equal(summary?.projections.values.codexhostResumableTurnId, turn.id);
   const result = await resume(thread.id, turn.id);
   assert.ok(result.ok, result.ok ? undefined : result.error.message);
   assert.equal((await resume(thread.id, turn.id)).ok, false);

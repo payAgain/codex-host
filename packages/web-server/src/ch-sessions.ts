@@ -1988,8 +1988,8 @@ export class ChSessions {
     if (!harnessId)
       throw new RpcError("session/ownership-unconfirmed", "CH did not confirm Thread ownership.");
     const projections = this.threads.view(row.id)?.log.projections ?? {};
-    // List readers use connection hints and child navigation, not full controls.
     const hintKeys = [
+      "codexhostResumableTurnId",
       "nativeConnection",
       "nativeInteractionError",
       "subagentCatalog",

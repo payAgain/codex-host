@@ -126,6 +126,7 @@ export async function runSharedHostService(
   try {
     return await prepareDelegationRuntime({
       environment: env,
+      orchestrationDirectory: path.join(env.CODEXHOST_DATA_DIR, "orchestration-events"),
       createHost: async (delegationEnvironment, _register, registry) => {
         const remote = createRemoteControlAppServerPlan({
           arguments: ["app-server"],

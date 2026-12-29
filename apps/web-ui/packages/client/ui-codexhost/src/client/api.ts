@@ -946,6 +946,10 @@ export const importApi = {
     }),
 };
 
+export async function stopSession(sessionId: string): Promise<void> {
+  await call("session/cancel", { request: { sessionId } });
+}
+
 export const interruptedTurnResumeApi = {
   async resume(sessionId: string, turnId: string): Promise<void> {
     await call("codexhost/resumeInterruptedTurn", { sessionId, turnId });

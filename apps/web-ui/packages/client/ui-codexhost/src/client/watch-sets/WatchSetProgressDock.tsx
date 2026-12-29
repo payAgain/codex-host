@@ -1,3 +1,5 @@
+import { HierarchyIcon } from "@hugeicons/core-free-icons";
+import { OrchestrationPanel } from "./OrchestrationPanel.tsx";
 import {
   useCallback,
   useEffect,
@@ -33,6 +35,7 @@ import {
   IconChevronDownOutlineRegular,
   IconChevronUpOutlineRegular,
   IconCloseOutlineRegular,
+  UiIcon,
   RoleAvatar,
   sessionRoleAvatar,
   StateDot,
@@ -54,6 +57,7 @@ import type { RolesPageCatalogState } from "../roles/RolesPage.tsx";
 import type { SessionStatusSnapshot } from "@deepseek-ai/dsh-client-ui-session/client";
 import { SubsessionIdentityIcon } from "../summary-island/SubsessionIdentityIcon.tsx";
 import {
+  memberDotState,
   localSummary,
   activityKey,
   watchingMember,
@@ -86,28 +90,6 @@ type TranslateFn = TranslateNS<typeof WATCH_SETS_LOCALE_NS>;
 
 function isMemberActive(state: WatchSetMemberState): boolean {
   return state === "running" || state === "pending";
-}
-
-function memberDotState(state: TaskState): StateDotState {
-  switch (state) {
-    case "creating":
-    case "running":
-      return "ongoing";
-    case "unknown":
-    case "pending":
-    case "cancelled":
-      return "idle";
-    case "completed":
-      return "done";
-    case "needsInput":
-    case "interrupted":
-    case "timedOut":
-      return "warning";
-    case "failed":
-    case "unreadable":
-    case "notFound":
-      return "error";
-  }
 }
 
 function memberStateTone(state: TaskState): "active" | "done" | "warning" | "error" | "muted" {
@@ -495,7 +477,7 @@ function WatchSetWaveRow({
               const hostOnline = sessionRow?.projectionValues?.remoteHost?.state !== "disconnected";
 
               const elapsed = memberElapsedMs(watchSet, member, nowMs);
-              const elapsedText = elapsed === null ? "—" : formatElapsedDuration(elapsed, t);
+
               const stateText = t(memberStateLocaleKey(state));
               const memberKey = `${member.hostId ?? "local"}:${member.threadId}`;
 
@@ -533,7 +515,9 @@ function WatchSetWaveRow({
                     <span className={css.memberState} data-tone={memberStateTone(state)}>
                       {stateText}
                     </span>
-                    <span className={css.elapsed}>{elapsedText}</span>
+                    {elapsed !== null && (
+                      <span className={css.elapsed}>{formatElapsedDuration(elapsed, t)}</span>
+                    )}
                   </button>
                 </li>
               );
@@ -661,25 +645,13 @@ function WatchSetProgressSession({
   }, [eligible, key, sessionId, store, snapshot.delegations]);
   if (!eligible) return null;
 
-  const { rows, counts, liveStates } = delegationBoard(
-    sessionId,
-    snapshot,
-    children,
-    sessionsState,
-    statuses,
-  );
+  const board = delegationBoard(sessionId, snapshot, children, sessionsState, statuses);
+  const { rows, counts, liveStates } = board;
   if (!counts.length) return null;
   const expanded = snapshot.expanded;
   const grouped = watchSets.length > 1;
   const states = watchSets.map(waveDotState);
   const allDone = watchSets.length > 0 && states.every((state) => state === "done");
-  const first = counts[0]?.[0] ?? "unknown";
-  const groupState =
-    states.includes("error") || memberDotState(first) === "error"
-      ? "error"
-      : states.includes("warning")
-        ? "warning"
-        : memberDotState(first);
   const total = counts.reduce((sum, [, count]) => sum + count, 0);
   const label = t("board.total", { count: String(total) });
   const breakdown = counts.map(([state, count]) => `${t(memberStateLocaleKey(state))} ${count}`);
@@ -696,129 +668,144 @@ function WatchSetProgressSession({
       data-testid="watch-set-progress-dock"
       aria-label={t("region.label")}
     >
-      <div className={css.headerRow}>
-        <button
-          type="button"
-          className={css.headerToggle}
-          aria-expanded={expanded}
-          title={expanded ? t("action.collapseGroups") : t("action.expandGroups")}
-          onClick={() => store.toggleExpanded(sessionId)}
-        >
-          <span className={css.leadDot}>
-            <StateDot
-              state={groupState}
-              appearance={groupState === "done" ? "step" : "dot"}
-              size={groupState === "done" ? 14 : undefined}
-            />
-          </span>
-          <span
-            className={`${css.summary} ${css.boardSummary}`}
-            title={[label, ...breakdown].join(" · ")}
-          >
-            <span>{label}</span>
-            {breakdown.map((item) => (
-              <span key={item}> · {item}</span>
-            ))}
-          </span>
-          {deliveryBadge ? (
-            <Tag tone={deliveryBadge.tone} className={css.statusTag}>
-              {deliveryBadge.label}
-            </Tag>
-          ) : delivering || queued ? (
-            <Tag tone="info">
-              {t(delivering ? "delivery.inFlight" : "delivery.pendingDelivery")}
-            </Tag>
-          ) : null}
-          <span className={css.chevron} aria-hidden="true">
-            {expanded ? (
-              <IconChevronDownOutlineRegular size={14} />
-            ) : (
-              <IconChevronUpOutlineRegular size={14} />
+      <OrchestrationPanel
+        header={
+          <div className={css.headerRow}>
+            <button
+              type="button"
+              className={css.headerToggle}
+              aria-expanded={expanded}
+              title={expanded ? t("action.collapseGroups") : t("action.expandGroups")}
+              onClick={() => store.toggleExpanded(sessionId)}
+            >
+              <span className={css.boardIcon}>
+                <UiIcon icon={HierarchyIcon} size={17} />
+              </span>
+              <span
+                className={`${css.summary} ${css.boardSummary}`}
+                title={[label, ...breakdown].join(" · ")}
+              >
+                <span className={css.boardLabel}>
+                  {t("panel.label")}
+                  <span className={css.total} aria-label={label}>
+                    {total}
+                  </span>
+                </span>
+                {counts.map(([state], index) => (
+                  <span key={state} className={css.tally} data-tone={memberStateTone(state)}>
+                    {breakdown[index]}
+                  </span>
+                ))}
+              </span>
+              {deliveryBadge ? (
+                <Tag tone={deliveryBadge.tone} className={css.statusTag}>
+                  {deliveryBadge.label}
+                </Tag>
+              ) : delivering || queued ? (
+                <Tag tone="info">
+                  {t(delivering ? "delivery.inFlight" : "delivery.pendingDelivery")}
+                </Tag>
+              ) : null}
+              <span className={css.chevron} aria-hidden="true">
+                {expanded ? (
+                  <IconChevronDownOutlineRegular size={14} />
+                ) : (
+                  <IconChevronUpOutlineRegular size={14} />
+                )}
+              </span>
+            </button>
+            {allDone && !rows.length && (
+              <button
+                type="button"
+                className={css.dismissButton}
+                aria-label={t("action.dismissAll")}
+                title={t("action.dismissAll")}
+                onClick={() =>
+                  store.dismiss(
+                    sessionId,
+                    watchSets.map((ws) => ws.watchSetId),
+                  )
+                }
+              >
+                <IconCloseOutlineRegular size={12} />
+              </button>
             )}
-          </span>
-        </button>
-        {allDone && !rows.length && (
-          <button
-            type="button"
-            className={css.dismissButton}
-            aria-label={t("action.dismissAll")}
-            title={t("action.dismissAll")}
-            onClick={() =>
-              store.dismiss(
-                sessionId,
-                watchSets.map((ws) => ws.watchSetId),
-              )
-            }
-          >
-            <IconCloseOutlineRegular size={12} />
-          </button>
-        )}
-      </div>
-      {expanded && (
-        <div className={css.waves}>
-          {rows.length > 0 && (
-            <ul className={css.list}>
-              {rows.map(({ id, title, state, identity }) => {
-                const name = title || t("board.untitled");
-                const harnessName =
-                  identity.harnessName ||
-                  catalog?.groups.find((g) => g.id === identity.harnessId)?.name;
-                const executor = identity.roleSnapshot?.name || harnessName;
-                return (
-                  <li key={id} className={css.listItem}>
-                    <button
-                      type="button"
-                      className={css.memberRow}
-                      onClick={() => navigateRelated(id)}
-                      title={t("action.openMember", { title: name })}
-                    >
-                      <span className={css.memberDot}>
-                        <StateDot
-                          state={memberDotState(state)}
-                          size={state === "running" ? 13 : 8}
+          </div>
+        }
+        snapshot={snapshot}
+        board={board}
+        sessions={sessionsState}
+        statuses={statuses}
+        sessionId={sessionId as SessionId}
+        t={t}
+        onOpen={(p) => (p.member ? handleOpenMember(p.member) : navigateRelated(p.id))}
+      >
+        {() => (
+          <div className={css.waves}>
+            {rows.length > 0 && (
+              <ul className={css.list}>
+                {rows.map(({ id, title, state, identity }) => {
+                  const name = title || t("board.untitled");
+                  const harnessName =
+                    identity.harnessName ||
+                    catalog?.groups.find((g) => g.id === identity.harnessId)?.name;
+                  const executor = identity.roleSnapshot?.name || harnessName;
+                  return (
+                    <li key={id} className={css.listItem}>
+                      <button
+                        type="button"
+                        className={css.memberRow}
+                        onClick={() => navigateRelated(id)}
+                        title={t("action.openMember", { title: name })}
+                      >
+                        <span className={css.memberDot}>
+                          <StateDot
+                            state={memberDotState(state)}
+                            size={state === "running" ? 13 : 8}
+                          />
+                        </span>
+                        <SubsessionIdentityIcon
+                          threadId={id}
+                          identity={{ ...identity, harnessName: harnessName || t("region.label") }}
+                          compact
+                          fallback={null}
                         />
-                      </span>
-                      <SubsessionIdentityIcon
-                        threadId={id}
-                        identity={{ ...identity, harnessName: harnessName || t("region.label") }}
-                        compact
-                        fallback={null}
-                      />
-                      <span className={css.memberTitle} title={name}>
-                        {name}
-                      </span>
-                      {executor && (
-                        <Tag tone="neutral" className={css.executor}>
-                          {executor}
-                        </Tag>
-                      )}
-                      <span className={css.memberState} data-tone={memberStateTone(state)}>
-                        {t(memberStateLocaleKey(state))}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {watchSets.map((watchSet) => (
-            <WatchSetWaveRow
-              key={watchSet.watchSetId}
-              grouped={grouped}
-              liveStates={liveStates}
-              sessionId={sessionId}
-              watchSet={watchSet}
-              sessionsById={
-                sessionsState.byId as Readonly<Record<string, SessionSummary | undefined>>
-              }
-              relatedStore={relatedStore}
-              onDismiss={handleDismiss}
-              onOpenMember={handleOpenMember}
-              t={t}
-            />
-          ))}
-        </div>
-      )}
+                        <span className={css.memberTitle} title={name}>
+                          {name}
+                        </span>
+                        {executor && (
+                          <Tag tone="neutral" className={css.executor}>
+                            {executor}
+                          </Tag>
+                        )}
+                        <span className={css.memberState} data-tone={memberStateTone(state)}>
+                          {t(memberStateLocaleKey(state))}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {watchSets.map((watchSet) => (
+              <WatchSetWaveRow
+                key={watchSet.watchSetId}
+                grouped={grouped}
+                liveStates={liveStates}
+                sessionId={sessionId}
+                watchSet={watchSet}
+                sessionsById={
+                  sessionsState.byId as Readonly<Record<string, SessionSummary | undefined>>
+                }
+                relatedStore={relatedStore}
+                onDismiss={handleDismiss}
+                onOpenMember={handleOpenMember}
+                t={t}
+              />
+            ))}
+          </div>
+        )}
+      </OrchestrationPanel>
     </section>
   );
 }

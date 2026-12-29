@@ -1,5 +1,6 @@
 import type {
   DelegationProgress,
+  OrchestrationEvent,
   WatchSetDeliveryState,
   WatchSetProgress,
   WatchSetsChangedEvent,
@@ -51,9 +52,10 @@ export interface WatchSetsBucketSnapshot {
   readonly watchSets: readonly WatchSetProgress[];
   readonly hiddenThrough: ReadonlyMap<string, number>;
   readonly expanded: boolean;
+  readonly events: readonly OrchestrationEvent[];
   readonly delegations: readonly DelegationProgress[];
   readonly visibleWatchSets: readonly WatchSetProgress[];
-  readonly error?: string;
+  readonly error?: string | undefined;
 }
 
 export interface WatchSetsTransport {
@@ -127,6 +129,7 @@ const EMPTY_BUCKET: WatchSetsBucketSnapshot = Object.freeze({
   watchSets: Object.freeze([]),
   hiddenThrough: new Map<string, number>(),
   expanded: false,
+  events: Object.freeze([]),
   delegations: Object.freeze([]),
   visibleWatchSets: Object.freeze([]),
 });
@@ -474,6 +477,7 @@ export class WatchSetsStore {
         status: "ready",
         hiddenThrough: this.hiddenThrough(threadId),
         expanded: entry.snapshot.expanded,
+        events: response.events ?? [],
         delegations: response.delegations ?? [],
         watchSets: merged,
         visibleWatchSets: visible,

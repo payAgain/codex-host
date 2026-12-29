@@ -389,7 +389,7 @@ export class DelegationWatchService {
     return () => this.#setListeners.delete(listener);
   }
 
-  #emitSetChanged(threadId: string) {
+  emitSetChanged(threadId: string) {
     if (isSyntheticOrigin(threadId)) return;
     for (const listener of this.#setListeners) {
       try {
@@ -405,9 +405,9 @@ export class DelegationWatchService {
     if (barrier.initial) return;
     barrier.updatedAt = Date.now();
     if (previousReceiver && previousReceiver !== notifyThreadId) {
-      this.#emitSetChanged(previousReceiver);
+      this.emitSetChanged(previousReceiver);
     }
-    this.#emitSetChanged(notifyThreadId);
+    this.emitSetChanged(notifyThreadId);
   }
 
   async listWatchSets(threadId: string): Promise<WatchSetProgress[]> {

@@ -5,6 +5,18 @@ import {
   type ThreadSendResult,
 } from "./delegation-types.js";
 
+export function validateSendOptions(input: ThreadSendInput) {
+  if (input.interrupt !== undefined && typeof input.interrupt !== "boolean")
+    throw new DelegationControlError("INVALID_ARGUMENT", "interrupt must be a boolean");
+  if (input.steer !== undefined && typeof input.steer !== "boolean")
+    throw new DelegationControlError("INVALID_ARGUMENT", "steer must be a boolean");
+  if (input.steer && input.interrupt)
+    throw new DelegationControlError(
+      "INVALID_ARGUMENT",
+      "steer and interrupt are mutually exclusive",
+    );
+}
+
 export const INTERRUPT_STOP_TIMEOUT_MS = 30_000;
 
 /** Stop first, confirm idle, then send once. No retry or queue if another sender wins the gap. */

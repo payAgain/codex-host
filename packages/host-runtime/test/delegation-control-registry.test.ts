@@ -1,7 +1,12 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { ORCHESTRATION_EVENT_LIMIT, ORCHESTRATION_TEXT_LIMIT } from "@codexhost/shared-contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DelegationControlRegistry } from "../src/delegation-control-registry.js";
 import {
+  attachCallerAuthContext,
   DelegationControlError,
   type DelegationControlRegistration,
   type DelegationThreadSnapshot,
@@ -83,6 +88,86 @@ function registration(threadId: string): DelegationControlRegistration {
 }
 
 describe("DelegationControlRegistry", () => {
+  it("persists only confirmed local activity for the current direct delegation family", async () => {
+    const orchestrationDirectory = await mkdtemp(path.join(tmpdir(), "orchestration-"));
+    const parent = registration("p");
+    const child = registration("child-p");
+    const parents = new Map([
+      ["child-p", "p"],
+      ["sibling", "p"],
+      ["other", "outside"],
+      ["nested", "child-p"],
+    ]);
+    parent.delegationParent = async (id) => parents.get(id);
+    child.read = async () => ({
+      threadId: "child-p",
+      harnessId: "pi",
+      status: "completed",
+      turn: { turnId: "t", status: "completed" },
+      progress: [],
+      result: { availability: "available", text: "done" },
+    });
+    const open = () => {
+      const registry = new DelegationControlRegistry({ orchestrationDirectory });
+      registry.register(parent);
+      registry.register(child);
+      return registry;
+    };
+    let registry = open();
+    try {
+      const changed: string[] = [];
+      registry.onWatchSetChanged((id) => changed.push(id));
+      const start = { parentThreadId: "p", task: "x".repeat(600) };
+      await registry.start(start);
+      await registry.start(start);
+      const send = { threadId: "child-p", callerThreadId: "other", message: "hello" };
+      await registry.send(send);
+      await registry.send({ ...send, callerThreadId: "client:bot" });
+      await registry.send(
+        attachCallerAuthContext({ ...send }, { kind: "agent", boundThreadId: "sibling" }),
+      );
+      await registry.send({ ...send, threadId: "p", callerThreadId: "child-p" });
+      await expect(
+        registry.send({ ...send, threadId: "missing", callerThreadId: "p" }),
+      ).rejects.toThrow();
+      await Promise.all([
+        registry.read({ threadId: "child-p" }),
+        registry.read({ threadId: "child-p" }),
+      ]);
+      expect(changed).toEqual(["p", "p", "p", "p"]);
+      registry.close();
+      registry = open();
+      const at = expect.any(Number);
+      expect(await registry.listOrchestrationEvents("p")).toEqual([
+        {
+          seq: 1,
+          at,
+          kind: "delegate",
+          from: "p",
+          to: "child-p",
+          text: "x".repeat(ORCHESTRATION_TEXT_LIMIT),
+        },
+        { seq: 2, at, kind: "message", from: "sibling", to: "child-p", text: "hello" },
+        { seq: 3, at, kind: "message", from: "child-p", to: "p", text: "hello" },
+        { seq: 4, at, kind: "result", from: "child-p", to: "p", text: "done" },
+      ]);
+      expect(await registry.listOrchestrationEvents("child-p")).toEqual([]);
+      await Promise.all(
+        Array.from({ length: ORCHESTRATION_EVENT_LIMIT }, () =>
+          registry.send({ ...send, callerThreadId: "p" }),
+        ),
+      );
+      const retained = await registry.listOrchestrationEvents("p");
+      expect(retained).toHaveLength(ORCHESTRATION_EVENT_LIMIT);
+      expect(retained?.[0]?.seq).toBe(5);
+      parents.delete("child-p");
+      expect(await registry.listOrchestrationEvents("p")).toEqual([]);
+    } finally {
+      registry.close();
+      await rm(orchestrationDirectory, { recursive: true, force: true });
+    }
+  });
+
   it("uses only the calling Thread's execution identity for same-Host reads", async () => {
     const caller = registration("caller");
     caller.executionHostId = (id) => (id === "caller" ? "ssh:mac" : undefined);

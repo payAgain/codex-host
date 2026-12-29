@@ -203,6 +203,7 @@ export function delegationCliEnvironment(
 }
 
 export async function prepareDelegationRuntime(input: {
+  orchestrationDirectory?: string;
   environment: NodeJS.ProcessEnv;
   hostRuntimePath?: string;
   createHost(
@@ -220,6 +221,9 @@ export async function prepareDelegationRuntime(input: {
     retentionDays: eventRetentionDays(input.environment),
   });
   const registry = new DelegationControlRegistry({
+    ...(input.orchestrationDirectory
+      ? { orchestrationDirectory: input.orchestrationDirectory }
+      : {}),
     remoteRead: (request) => readRemoteDelegationThread(input.environment, request),
     remotePeer: createRemotePeerDelegationClient(input.environment),
     peerStartStore: new FilePeerStartIdempotencyStore(

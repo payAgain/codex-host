@@ -13,12 +13,14 @@ import { FakeChChannel } from "./support/ch-channel.ts";
 class WatchHost extends FakeChChannel {
   receiver = "parent";
   delegations?: unknown[];
+  activity?: unknown[];
   override async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
     if (method !== WATCH_SETS_HOST_LIST_METHOD) return super.request<T>(method, params);
     this.requests.push({ method, params });
     return {
       threadId: this.receiver,
       ...(this.delegations ? { delegations: this.delegations } : {}),
+      ...(this.activity ? { events: this.activity } : {}),
       watchSets: [
         {
           watchSetId: "batch",
@@ -69,7 +71,7 @@ function setup() {
   };
 }
 
-it("authorizes only visible canonical local parents before a metadata-only watch set query", async (t) => {
+it("authorizes only visible canonical local parents before a watch set query", async (t) => {
   const { host, list, close } = setup();
   t.after(close);
   for (const id of ["parent", "client:bot", "peer:bot", "web-remote:parent"])
@@ -142,9 +144,11 @@ it("authorizes only visible canonical local parents before a metadata-only watch
     updatedAt: 2,
   };
   host.delegations = [{ ...summary, taskDigest: "private", message: "private" }];
+  const event = { seq: 1, at: 30, kind: "delegate", from: "parent", to: "solo", text: "task" };
+  host.activity = [{ ...event, turnId: "private" }];
   const current = await list("parent");
   assert.ok(current.ok);
-  assert.deepEqual(current.value, { ...result.value, delegations: [summary] });
+  assert.deepEqual(current.value, { ...result.value, delegations: [summary], events: [event] });
   host.receiver = "other";
   assert.equal((await list("parent")).ok, false);
   assert.equal(

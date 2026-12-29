@@ -589,7 +589,7 @@ describe("delegation CLI", () => {
     await expect(
       runDelegationCli({
         arguments: ["thread", "send", "codex://threads/child-1", "--message", "continue"],
-        environment,
+        environment: { ...environment, [DELEGATION_THREAD_ID_ENV]: "parent" },
         output: new PassThrough(),
         fetchImpl,
       }),
@@ -608,6 +608,7 @@ describe("delegation CLI", () => {
     expect(String(sendCall[0])).toContain("/v1/thread/send");
     expect(JSON.parse(String(sendCall[1]?.body))).toEqual({
       threadId: "child-1",
+      callerThreadId: "parent",
       message: "continue",
     });
     expect(String(cancelCall[0])).toContain("/v1/thread/cancel");

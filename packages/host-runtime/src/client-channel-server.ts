@@ -72,7 +72,10 @@ const CLIENT_CHANNEL_KEEP_ALIVE_TIMEOUT_MS = 120_000;
  * their authenticated gateway, never receive this private discovery token. */
 export async function startClientChannelServer(options: {
   target: ClientChannelTarget;
-  watchSets?: Pick<DelegationControlRegistry, "listWatchSets" | "onWatchSetChanged">;
+  watchSets?: Pick<
+    DelegationControlRegistry,
+    "listWatchSets" | "onWatchSetChanged" | "listOrchestrationEvents"
+  >;
   environment: NodeJS.ProcessEnv;
   directory?: string;
   owner?: "service";
@@ -253,11 +256,12 @@ export async function startClientChannelServer(options: {
               throw new ClientChannelRequestError(-32602, "Invalid watch set receiver");
             }
             const { threadId } = parsed.data;
-            const [watchSets, delegations] = await Promise.all([
+            const [watchSets, delegations, events] = await Promise.all([
               options.watchSets.listWatchSets(threadId),
               options.target.listDelegationProgress?.(threadId),
+              options.watchSets.listOrchestrationEvents(threadId),
             ]);
-            reply(200, { result: { threadId, watchSets, delegations } });
+            reply(200, { result: { threadId, watchSets, delegations, events } });
           } else if (input.method === PEER_WATCH_NUDGE_METHOD) {
             if (options.peerWatchNudge) {
               reply(200, await options.peerWatchNudge(input.params));

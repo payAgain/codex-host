@@ -64,7 +64,8 @@ import { DelegationWatchService, type ClientEventSink } from "./delegation-watch
 import type { DelegationWatchStore } from "./delegation-watch-store.js";
 import { clientOrigin, isPeerOrigin, isSyntheticOrigin } from "./external-client-origin.js";
 import { checkOrchestratorParent } from "./thread-orchestrator.js";
-import { interruptAndSend } from "./delegation-interrupt-send.js";
+import { OrchestrationEvents } from "./orchestration-events.js";
+import { interruptAndSend, validateSendOptions } from "./delegation-interrupt-send.js";
 import { threadRoleFields } from "./role-threads.js";
 import {
   forwardPeerBrowserRequest,
@@ -175,6 +176,7 @@ export class DelegationControlRegistry implements DelegationControlApi, Delegati
     string,
     { configHash: string; rawConfigHash?: string; result: unknown }
   >();
+  readonly #events?: OrchestrationEvents;
   readonly #refs: ThreadRefsStore | undefined;
   readonly #environment: NodeJS.ProcessEnv | undefined;
 
@@ -185,6 +187,7 @@ export class DelegationControlRegistry implements DelegationControlApi, Delegati
       remotePeer?: RemotePeerDelegationClient;
       peerStartStore?: PeerStartIdempotencyStore;
       remoteWaitPollIntervalsMs?: readonly number[];
+      orchestrationDirectory?: string;
       watchSetStore?: DelegationWatchSetStore;
       watchStore?: DelegationWatchStore;
       watchOptions?: {
@@ -215,6 +218,17 @@ export class DelegationControlRegistry implements DelegationControlApi, Delegati
       ...(options.watchStore ? { store: options.watchStore } : {}),
       ...(options.clientEvents ? { clientEvents: options.clientEvents } : {}),
     });
+    if (options.orchestrationDirectory)
+      this.#events = new OrchestrationEvents(
+        options.orchestrationDirectory,
+        (id) => this.#lookupDelegationParent(id),
+        (id) => this.#watchService.emitSetChanged(id),
+        options.diagnose,
+      );
+  }
+
+  listOrchestrationEvents(threadId: string) {
+    return this.#events?.list(threadId);
   }
 
   beginWatchRebind(sourceThreadId: string) {
@@ -298,14 +312,15 @@ export class DelegationControlRegistry implements DelegationControlApi, Delegati
     return 0;
   }
 
-  async #lookupDelegationParent(threadId: string): Promise<string | undefined> {
-    const ordered = this.#harnessCatalog
-      ? [
-          this.#harnessCatalog,
-          ...[...this.#registrations].filter((reg) => reg !== this.#harnessCatalog),
-        ]
+  #catalogFirst() {
+    const first = this.#harnessCatalog;
+    return first
+      ? [first, ...[...this.#registrations].filter((r) => r !== first)]
       : [...this.#registrations];
-    for (const registration of ordered) {
+  }
+
+  async #lookupDelegationParent(threadId: string): Promise<string | undefined> {
+    for (const registration of this.#catalogFirst()) {
       if (!registration.delegationParent) continue;
       const parent = await registration.delegationParent(threadId);
       if (parent) return parent;
@@ -316,13 +331,7 @@ export class DelegationControlRegistry implements DelegationControlApi, Delegati
   async #findPersistedDelegationByRequest(
     requestId: string,
   ): Promise<PersistedDelegationLookup | null> {
-    const ordered = this.#harnessCatalog
-      ? [
-          this.#harnessCatalog,
-          ...[...this.#registrations].filter((reg) => reg !== this.#harnessCatalog),
-        ]
-      : [...this.#registrations];
-    for (const registration of ordered) {
+    for (const registration of this.#catalogFirst()) {
       if (!registration.findDelegationByRequest) continue;
       const match = await registration.findDelegationByRequest(requestId).catch(() => null);
       if (match) return match;
@@ -610,13 +619,7 @@ export class DelegationControlRegistry implements DelegationControlApi, Delegati
           }
         : {}),
       resolveThreadMetadata: async (threadId: string) => {
-        const ordered = this.#harnessCatalog
-          ? [
-              this.#harnessCatalog,
-              ...[...this.#registrations].filter((reg) => reg !== this.#harnessCatalog),
-            ]
-          : [...this.#registrations];
-        for (const registration of ordered) {
+        for (const registration of this.#catalogFirst()) {
           if (!registration.resolveSidebarBrowserThreadMetadata) continue;
           const meta = await Promise.resolve(
             registration.resolveSidebarBrowserThreadMetadata(threadId),
@@ -851,6 +854,8 @@ export class DelegationControlRegistry implements DelegationControlApi, Delegati
     } else if (precheckedParentLineage.kind === "remote") {
       this.markRemoteOriginThread(result.threadId, precheckedParentLineage.hops);
     }
+    if (!sourceHostId && authContext?.kind !== "external-client")
+      await this.#events?.delegate(parent, result, localStart.task);
     if (!this.#refs) return result;
     const inherited = parent && !isSyntheticOrigin(parent) ? await this.#refs.get(parent) : [];
     const refs = mergeRefs(inherited, own);
@@ -860,15 +865,7 @@ export class DelegationControlRegistry implements DelegationControlApi, Delegati
 
   async send(input: ThreadSendInput): Promise<ThreadSendResult> {
     const authContext = getCallerAuthContext(input);
-    if (input.interrupt !== undefined && typeof input.interrupt !== "boolean")
-      throw new DelegationControlError("INVALID_ARGUMENT", "interrupt must be a boolean");
-    if (input.steer !== undefined && typeof input.steer !== "boolean")
-      throw new DelegationControlError("INVALID_ARGUMENT", "steer must be a boolean");
-    if (input.steer && input.interrupt)
-      throw new DelegationControlError(
-        "INVALID_ARGUMENT",
-        "steer and interrupt are mutually exclusive",
-      );
+    validateSendOptions(input);
     const { hostId, callerThreadId, sourceHostId: _sourceHostId, ...local } = input;
     const sameSshHost =
       isDesktopSshHostId(hostId) &&
@@ -889,11 +886,13 @@ export class DelegationControlRegistry implements DelegationControlApi, Delegati
     }
     const registration = await this.#registrationForThread(local.threadId);
     const send = sameSshHost ? { ...local, sourceHostId: hostId } : local;
-    if (!local.interrupt) return registration.send(send);
-    // `interrupt` tells the registration this send may go ahead of queued follow-ups.
-    return this.#watchService.holdNotifications(local.threadId, () =>
-      interruptAndSend(registration, send),
-    );
+    const result = local.interrupt
+      ? await this.#watchService.holdNotifications(local.threadId, () =>
+          interruptAndSend(registration, send),
+        )
+      : await registration.send(send);
+    if (!sameSshHost) await this.#events?.sent(input, result);
+    return result;
   }
 
   async cancel(input: ThreadCancelInput): Promise<ThreadCancelResult> {
@@ -938,6 +937,7 @@ export class DelegationControlRegistry implements DelegationControlApi, Delegati
     if (isRemoteHostId(snapshot.hostId) && isRemotePeerHostId(snapshot.hostId)) {
       return snapshot;
     }
+    if (!isRemoteHostId(input.hostId)) await this.#events?.result(snapshot);
     return withRefs(snapshot, (await this.#refs?.get(snapshot.threadId)) ?? []);
   }
 
@@ -1093,6 +1093,7 @@ export class DelegationControlRegistry implements DelegationControlApi, Delegati
       }
     }
     const snapshot = await (await this.#registrationForThread(rest.threadId)).wait(rest);
+    if (!isRemoteHostId(input.hostId)) await this.#events?.result(snapshot);
     return withRefs(snapshot, (await this.#refs?.get(snapshot.threadId)) ?? []);
   }
 
@@ -1203,14 +1204,13 @@ export class DelegationControlRegistry implements DelegationControlApi, Delegati
   async mail(input: ThreadMailInput) {
     const authContext = getCallerAuthContext(input);
     const { callerThreadId, ...local } = input;
-    // The sender is only a label in the delivered Turn; Host-verified identity comes first.
     const from =
       authContext?.kind === "external-client"
         ? clientOrigin(authContext.client)
-        : authContext?.kind === "agent" && authContext.boundThreadId
-          ? authContext.boundThreadId
-          : callerThreadId;
-    return this.#watchService.mail({ ...local, ...(from ? { from } : {}) });
+        : authContext?.boundThreadId || callerThreadId;
+    const sent = await this.#watchService.mail({ ...local, ...(from ? { from } : {}) });
+    if (sent.delivery === "started") await this.#events?.sent(input, sent);
+    return sent;
   }
 
   /** True while a schedule-originated mailbox delivery Turn is active on `threadId`. */

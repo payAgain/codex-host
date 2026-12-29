@@ -76,10 +76,25 @@ export const delegationProgressSchema = z.object({
 });
 export type DelegationProgress = z.infer<typeof delegationProgressSchema>;
 
+export const ORCHESTRATION_EVENT_LIMIT = 100;
+export const ORCHESTRATION_TEXT_LIMIT = 500;
+
+/** Local Thread activity in parent sequence order. at is Unix milliseconds. */
+export const orchestrationEventSchema = z.object({
+  seq: z.number().int().positive(),
+  at: z.number().int().nonnegative(),
+  kind: z.enum(["delegate", "message", "result"]),
+  from: z.string().min(1),
+  to: z.string().min(1),
+  text: z.string().min(1).max(ORCHESTRATION_TEXT_LIMIT),
+});
+export type OrchestrationEvent = z.infer<typeof orchestrationEventSchema>;
+
 export const DELEGATION_PROGRESS_LIMIT = 50;
 const progressFields = {
   threadId: z.string().min(1),
   watchSets: z.array(watchSetProgressSchema),
+  events: z.array(orchestrationEventSchema).max(ORCHESTRATION_EVENT_LIMIT).optional(),
   delegations: z.array(delegationProgressSchema).max(DELEGATION_PROGRESS_LIMIT).optional(),
 };
 

@@ -1,3 +1,4 @@
+import type { StateDotState } from "@deepseek-ai/dsh-client-ui-primitives";
 import type {
   SessionListState,
   SessionSummary,
@@ -193,5 +194,27 @@ function priority(state: TaskState): number {
       return 6;
     default:
       return 5;
+  }
+}
+
+export function memberDotState(state: TaskState): StateDotState {
+  switch (state) {
+    case "creating":
+    case "running":
+      return "ongoing";
+    case "unknown":
+    case "pending":
+    case "cancelled":
+      return "idle";
+    case "completed":
+      return "done";
+    case "needsInput":
+    case "interrupted":
+    case "timedOut":
+      return "warning";
+    case "failed":
+    case "unreadable":
+    case "notFound":
+      return "error";
   }
 }

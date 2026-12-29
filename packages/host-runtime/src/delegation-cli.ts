@@ -869,10 +869,7 @@ export async function runDelegationCli(input: {
           path: "/v1/thread/send",
           body: {
             ...target,
-            // A mailbox message names its sender when it is delivered later.
-            ...((remote || mailbox === "true") && caller
-              ? { callerThreadId: normalizeThreadId(caller) }
-              : {}),
+            ...(caller ? { callerThreadId: normalizeThreadId(caller) } : {}),
             message,
             ...(interrupt === "true" ? { interrupt: true } : {}),
             ...(steer !== undefined ? { steer: steer === "true" } : {}),
